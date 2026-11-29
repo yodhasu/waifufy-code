@@ -5,6 +5,7 @@ import { control } from '../control'
 import type { MenuHost } from '../menu'
 import { contextCommand } from './context'
 import { diffCommand } from './diff'
+import { dreamsCommand } from './dreams'
 import { exportCommand } from './export'
 import { hooksCommand } from './hooks'
 import { mcpCommand } from './mcp'
@@ -100,6 +101,7 @@ export const APP_COMMANDS: AppCommand[] = [
   { name: 'costume', aliases: ['outfit'], hint: '', describe: (w) => `Change ${w}'s outfit` },
   // Not a CLI command: the app's own Slack inbox (app/src/chat/commands/slack.ts).
   { name: 'slack', aliases: ['inbox'], hint: '', describe: () => 'Read and answer your unread Slack messages', run: slackCommand },
+  { name: 'dreams', aliases: ['sleep'], hint: '', describe: () => 'Review, approve, apply or roll back self-learn Dreaming & Sleep overlays', run: dreamsCommand },
   { name: 'help', aliases: [], hint: '', describe: () => 'Commands and keyboard shortcuts' },
   { name: 'exit', aliases: ['quit'], hint: '', describe: () => 'Back to the title screen' },
   { name: 'login', aliases: [], hint: '', describe: () => 'Log in to Claude Code (opens a console window)' },

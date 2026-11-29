@@ -114,15 +114,18 @@ export function titleScreen(): Screen {
     item('settings').querySelector('.ttl-hint')!.textContent = `You, ${name}, her looks and her voice`
     item('exit').querySelector('.ttl-hint')!.textContent = 'See you next time'
 
+    const usingWaifufy = s.harness?.engine === 'waifufy'
     const loggedOut = auth?.loggedIn === false
     const banner = root.querySelector<HTMLElement>('.ttl-banner')!
     banner.hidden = !loggedOut
     if (loggedOut) {
-      banner.querySelector('.ttl-banner-text')!.textContent = loginOpened
-        ? 'A login window opened. Finish signing in there, and I will check again when you come back.'
-        : auth?.error
-          ? `Claude Code can't confirm your login: ${auth.error}`
-          : `You're not logged in to Claude Code yet, so ${name} can't reach Claude.`
+      banner.querySelector('.ttl-banner-text')!.textContent = usingWaifufy
+        ? auth?.error || 'Waifufy Harness needs a provider API key or ChatGPT sign-in in Settings → Harness.'
+        : loginOpened
+          ? 'A login window opened. Finish signing in there, and I will check again when you come back.'
+          : auth?.error
+            ? `Claude Code can't confirm your login: ${auth.error}`
+            : `You're not logged in to Claude Code yet, so ${name} can't reach Claude.`
     }
 
     root.querySelector('.ttl-name')!.textContent = name

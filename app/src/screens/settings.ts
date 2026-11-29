@@ -30,6 +30,7 @@ const TABS = [
   { id: 'appearance', label: 'Appearance', icon: '❀', blurb: 'Theme, colors, the dialogue box, the scene and her costume.' },
   { id: 'motion', label: 'Text & Motion', icon: '♪', blurb: 'How fast she talks and how alive she feels.' },
   { id: 'claude', label: 'Claude', icon: '⚙', blurb: 'Defaults for new sessions, passed straight to Claude Code.' },
+  { id: 'harness', label: 'Harness', icon: '◈', blurb: 'Unified Waifufy Harness: engine selection, Work & Casual providers, ChatGPT OAuth, and Dreaming & Sleep self-learn.' },
   { id: 'casual', label: 'Casual', icon: '♡', blurb: 'Casual mode: her own chat harness, its model, her memory and how she learns.' },
   { id: 'voice', label: 'Voice', icon: '♫', blurb: 'Her spoken voice through Fish Audio, in sync with the text and her lips.' },
   { id: 'slack', label: 'Slack', icon: '✉', blurb: 'Your unread Slack messages in the chat, and Slack tools for her.' },
@@ -227,6 +228,7 @@ const TAB_LINES: Record<TabId, [string, Emotion]> = {
   appearance: ['How do I look, {you}?', 'shy'],
   motion: ['Is this pace comfortable, {you}? I can speak faster… or slower, just for you.', 'smile'],
   claude: ['These go straight to Claude Code. I\'ll use them from the next session.', 'nod'],
+  harness: ['Choose my engine, providers, and self-learn dreams here, {you}.', 'nod'],
   casual: ['Just the two of us, talking about anything… I\'d like that, {you}.', 'shy'],
   voice: ['My voice… is still a secret. Soon, {you}!', 'shy'],
   slack: ['I can keep an eye on your messages, {you}. I\'ll only send what you approve.', 'nod'],
@@ -908,9 +910,66 @@ function aboutPane() {
   </div>`
 }
 
+function harnessPane() {
+  const engines: Opt[] = [
+    { v: 'waifufy', label: 'Waifufy Harness', hint: 'Standalone unified engine (OpenAI, Raon, Anthropic API, Gemini, MCP Hub)' },
+    { v: 'claude', label: 'Claude Code', hint: 'Claude Agent SDK CLI for Work mode (requires Claude login)' },
+  ]
+  const providers: Opt[] = [
+    { v: 'openai-responses', label: 'OpenAI Responses' },
+    { v: 'openai-chat', label: 'OpenAI Chat-Compatible' },
+    { v: 'anthropic', label: 'Anthropic Messages' },
+    { v: 'gemini', label: 'Gemini API' },
+  ]
+  const providerOpts = providers.map((o) => `<option value="${o.v}">${o.label}</option>`).join('')
+  return `<div class="set-cols">
+    ${card('Active Engine', seg('harness.engine', engines, 'list') + note('Applies on the next new or resumed session. Casual mode always runs on the Waifufy Harness.'), 'wide')}
+    ${card(
+      'Work Mode Provider',
+      row('Provider', `<select class="field" data-bind="harness.work.provider" data-test="set-harness.work.provider">${providerOpts}</select>`) +
+        row('Base URL', text('harness.work.baseUrl', 'placeholder="https://api.openai.com/v1"')) +
+        row('Model', text('harness.work.model', 'placeholder="gpt-6-luna"')) +
+        row('Reasoning effort', text('harness.work.reasoningEffort', 'placeholder="medium"')) +
+        row(
+          'Work API Key',
+          `<div class="set-path"><input class="field" type="password" data-harness-key="work" data-test="set-harness-work-key" placeholder="Stored in DATA_DIR/auth (mode 0600)">
+          <button class="btn" type="button" data-act="harness-key-save" data-id="work">Save</button>
+          <button class="btn" type="button" data-act="harness-key-clear" data-id="work">Clear</button></div>`,
+        ) +
+        row(
+          'Sign in with ChatGPT',
+          `<div class="set-path"><button class="btn" type="button" data-act="oauth-chatgpt-start" data-test="oauth-chatgpt-start">Sign in with ChatGPT</button>
+          <button class="btn" type="button" data-act="oauth-chatgpt-logout" data-test="oauth-chatgpt-logout">Sign out</button></div>`,
+          'Official loopback PKCE OAuth',
+        ),
+    )}
+    ${card(
+      'Casual Mode Provider',
+      row('Provider', `<select class="field" data-bind="harness.casual.provider" data-test="set-harness.casual.provider">${providerOpts}</select>`) +
+        row('Base URL', text('harness.casual.baseUrl', 'placeholder="https://raon-api.krafton.ai/v1"')) +
+        row('Model', text('harness.casual.model', 'placeholder="raon-1-mini"')) +
+        row(
+          'Casual API Key',
+          `<div class="set-path"><input class="field" type="password" data-harness-key="casual" data-test="set-harness-casual-key" placeholder="Stored in DATA_DIR/auth (mode 0600)">
+          <button class="btn" type="button" data-act="harness-key-save" data-id="casual">Save</button>
+          <button class="btn" type="button" data-act="harness-key-clear" data-id="casual">Clear</button></div>`,
+        ),
+    )}
+    ${card(
+      'Self-Learn: Dreaming & Sleep',
+      `<div class="set-path">
+        <button class="btn" type="button" data-act="dreams-run" data-test="settings-dreams-run">Run Sleep → Dreaming Cycle</button>
+        <button class="btn" type="button" data-act="overlays-rollback" data-test="settings-overlays-rollback">Rollback Latest Overlay</button>
+      </div>` +
+        note('Pending dreams require your approval in <code>/dreams</code> before Sleep applies them to live runtime overlays in <code>harness-overlays/</code>. Awake sessions can never inspect <code>dreams/</code>.'),
+      'wide',
+    )}
+  </div>`
+}
+
 const PANES: Record<TabId, () => string> = {
   cards: cardsPane, you: youPane, waifu: waifuPane, roleplay: roleplayPane, appearance: appearancePane, motion: motionPane, claude: claudePane,
-  casual: casualPane, voice: voicePane, slack: slackPane, phone: phonePane, mods: () => MODS_PANE, about: aboutPane,
+  harness: harnessPane, casual: casualPane, voice: voicePane, slack: slackPane, phone: phonePane, mods: () => MODS_PANE, about: aboutPane,
 }
 
 // ---------------------------------------------------------------- screen
@@ -1918,6 +1977,34 @@ export function settingsScreen(): Screen {
       case 'casual-key-remove':
         ctx.casual.setKey('')
         ctx.toast('Key removed. Claude answers in casual mode now.')
+        return react('nod')
+      case 'harness-key-save': {
+        const input = q<HTMLInputElement>(`[data-harness-key="${id}"]`)
+        if (!input.value.trim()) return ctx.toast('Paste an API key first.')
+        ctx.link.send({ t: 'provider_key_set', provider: id, key: input.value.trim() })
+        input.value = ''
+        ctx.toast(`Saved ${id} provider key.`)
+        return react('happy')
+      }
+      case 'harness-key-clear':
+        ctx.link.send({ t: 'provider_key_set', provider: id, key: '' })
+        ctx.toast(`Cleared ${id} provider key.`)
+        return react('nod')
+      case 'oauth-chatgpt-start':
+        ctx.link.send({ t: 'oauth_chatgpt_start' })
+        ctx.toast('Started ChatGPT OAuth sign-in.')
+        return react('smile')
+      case 'oauth-chatgpt-logout':
+        ctx.link.send({ t: 'oauth_chatgpt_logout' })
+        ctx.toast('Signed out of ChatGPT OAuth.')
+        return react('nod')
+      case 'dreams-run':
+        ctx.link.send({ t: 'dreams_run', mode: 'cycle' })
+        ctx.toast('Running Sleep → Dreaming cycle…')
+        return react('think')
+      case 'overlays-rollback':
+        ctx.link.send({ t: 'overlays_rollback' })
+        ctx.toast('Rolling back latest harness overlay…')
         return react('nod')
       case 'voice-key-remove':
         ctx.voice.setKey('')
