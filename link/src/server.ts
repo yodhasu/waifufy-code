@@ -23,6 +23,17 @@ import { deleteSave, errorText, getSave, isSaveId, latestLove, listSaves, loadHi
 import { applyCard, cardLove, keepCard, deleteCard, ensureCard, exportCard, importCard, isCardId, listCards, newCard, readCard, setCardLove, syncCard } from './cards.ts'
 import type { SessionApi, SessionFactory } from './session-api.ts'
 import { createSession } from './session.ts'
+import { createWaifufySession } from './harness/session.ts'
+import {
+  cancelActiveChatGptOAuth,
+  getChatGptOAuthStatus,
+  getProviderAuthStatuses,
+  logoutChatGptOAuth,
+  migrateLegacyCasualKey,
+  setProviderKey,
+  startChatGptOAuth,
+} from './harness/providers/oauth.ts'
+import { approveDream, getDreamState, rejectDream, rollbackDreamBackup, runDreamCycle } from './harness/dreaming/cycle.ts'
 import { scheduleLearning } from './casual/learn.ts'
 import { openMemory } from './casual/memory.ts'
 import { characterSlug, moodVoiceSpeed, withModes } from './casual/modes.ts'
@@ -131,7 +142,39 @@ process.on('unhandledRejection', (e) => console.error('[link] unhandled rejectio
 process.on('uncaughtException', (e) => console.error('[link] uncaught exception:', e))
 
 const mock = MOCK ? await import('./mock.ts') : undefined
-const factory: SessionFactory = withModes(mock?.createMockSession ?? createSession)
+const claudeFactory: SessionFactory = withModes(mock?.createMockSession ?? createSession)
+const factory: SessionFactory = (opts) => {
+  if (opts.settings.harness?.engine === 'waifufy' && (!MOCK || process.env.WC_REAL_HARNESS === '1')) {
+    return createWaifufySession(opts)
+  }
+  return claudeFactory(opts)
+}
+
+async function effectiveAuth(settings: Settings) {
+  const [providers, chatgptOAuth] = await Promise.all([getProviderAuthStatuses(), getChatGptOAuthStatus()])
+  const engine = settings.harness?.engine ?? 'claude'
+  if (engine === 'waifufy') {
+    const work = settings.harness.work
+    const hasWorkKey =
+      Boolean(providers[work.profileId || 'work']?.hasKey) ||
+      Boolean(providers[work.provider]?.hasKey) ||
+      Boolean(providers.openai?.hasKey && (work.provider === 'openai-responses' || work.provider === 'openai-chat')) ||
+      (work.provider === 'openai-responses' && work.authMode === 'chatgpt-oauth' && chatgptOAuth.loggedIn) ||
+      /localhost|127\.0\.0\.1/i.test(work.baseUrl || '')
+    return {
+      loggedIn: hasWorkKey,
+      email: chatgptOAuth.loggedIn ? chatgptOAuth.email : `${work.provider} (${work.model})`,
+      subscription: 'waifufy-harness',
+      method: work.authMode === 'chatgpt-oauth' ? 'chatgpt-oauth' : 'api-key',
+      ...(hasWorkKey ? {} : { error: `No API key or sign-in configured for ${work.provider}.` }),
+      engine,
+      providers,
+      chatgptOAuth,
+    }
+  }
+  const base = await auth.get()
+  return { ...base, engine, providers, chatgptOAuth }
+}
 /** Mock mode never spends model turns: research gets the scripted stand-in too. */
 const runResearchQuery = mock?.mockResearch ?? research
 
@@ -780,8 +823,9 @@ async function handle(ws: WebSocket, m: ClientMsg) {
         }
       }
       await cardsReady
+      const curSettings = await loadSettings()
       return sendTo(ws, {
-        t: 'hello', version: VERSION, settings: await loadSettings(), auth: await auth.get(), dataDir: DATA_DIR, voiceKey: hasVoiceKey(), casualKey: hasCasualKey(), slack: slack.status(),
+        t: 'hello', version: VERSION, settings: curSettings, auth: await effectiveAuth(curSettings), dataDir: DATA_DIR, voiceKey: hasVoiceKey(), casualKey: hasCasualKey(), slack: slack.status(),
         remote: remoteSockets.has(ws),
         ...(remoteSockets.has(ws) ? { addresses: addresses() } : {}),
       })
@@ -820,9 +864,11 @@ async function handle(ws: WebSocket, m: ClientMsg) {
       need(typeof m.key === 'string' && m.key.length < KEY_MAX, 'key')
       await setCasualKey(m.key)
       return broadcast({ t: 'casual_key', has: hasCasualKey() })
-    case 'auth_check':
-
-      return sendTo(ws, { t: 'auth', auth: await auth.refresh() })
+    case 'auth_check': {
+      const s = await loadSettings()
+      if (s.harness?.engine !== 'waifufy') await auth.refresh()
+      return sendTo(ws, { t: 'auth', auth: await effectiveAuth(s) })
+    }
     case 'login':
       return auth.login()
     case 'saves':
@@ -1061,6 +1107,62 @@ async function handle(ws: WebSocket, m: ClientMsg) {
         return broadcastLocal({ t: 'remote_status', status: phoneStatus() })
       }
       return sendTo(ws, { t: 'remote_status', status: phoneStatus() })
+    case 'provider_key_set': {
+      need(isStr(m.provider) && typeof m.key === 'string' && m.key.length < KEY_MAX, 'provider_key_set')
+      try {
+        const has = await setProviderKey(m.provider, m.key)
+        broadcast({ t: 'provider_key_saved', provider: m.provider, has })
+        broadcast({ t: 'auth', auth: await effectiveAuth(await loadSettings()) })
+      } catch (e) {
+        sendTo(ws, { t: 'provider_key_saved', provider: m.provider, has: false, error: errorText(e) })
+      }
+      return
+    }
+    case 'oauth_chatgpt_start': {
+      void startChatGptOAuth()
+        .then(async (flow) => {
+          broadcast({ t: 'auth', auth: await effectiveAuth(await loadSettings()) })
+          await flow.done.catch(() => {})
+          broadcast({ t: 'auth', auth: await effectiveAuth(await loadSettings()) })
+        })
+        .catch(async () => {
+          broadcast({ t: 'auth', auth: await effectiveAuth(await loadSettings()) })
+        })
+      return
+    }
+    case 'oauth_chatgpt_cancel':
+      cancelActiveChatGptOAuth()
+      return broadcast({ t: 'auth', auth: await effectiveAuth(await loadSettings()) })
+    case 'oauth_chatgpt_logout':
+      await logoutChatGptOAuth()
+      return broadcast({ t: 'auth', auth: await effectiveAuth(await loadSettings()) })
+    case 'dreams_list':
+      return sendTo(ws, { t: 'dreams_state', state: await getDreamState() })
+    case 'dream_approve':
+      need(isStr(m.id), 'id')
+      await approveDream(m.id)
+      return broadcast({ t: 'dreams_state', state: await getDreamState() })
+    case 'dream_reject':
+      need(isStr(m.id), 'id')
+      await rejectDream(m.id)
+      return broadcast({ t: 'dreams_state', state: await getDreamState() })
+    case 'dreams_run': {
+      const s = await loadSettings()
+      try {
+        const res = await runDreamCycle({ settings: s, useModel: !MOCK })
+        return broadcast({ t: 'dreams_cycle_done', ok: true, applied: res.appliedCount, created: res.createdCount, state: res.state })
+      } catch (e) {
+        return broadcast({ t: 'dreams_cycle_done', ok: false, applied: 0, created: 0, error: errorText(e), state: await getDreamState() })
+      }
+    }
+    case 'overlays_rollback': {
+      try {
+        const res = await rollbackDreamBackup(m.backupId)
+        return broadcast({ t: 'overlays_rolled_back', ok: true, backupId: res.backupId, state: await getDreamState() })
+      } catch (e) {
+        return broadcast({ t: 'overlays_rolled_back', ok: false, error: errorText(e), state: await getDreamState() })
+      }
+    }
     default:
       throw new BadRequest(`Unknown message type: ${String((m as { t?: unknown }).t)}`)
   }
@@ -1165,5 +1267,6 @@ http.listen(PORT, '127.0.0.1', () => {
   console.log(`[link] v${VERSION} listening on 127.0.0.1:${PORT}${MOCK ? ' (mock sessions)' : ''}, data in ${DATA_DIR}`)
   // Phone access left on comes back with the app.
   void syncPhones()
+  void migrateLegacyCasualKey().catch(() => {})
   void mods.init().catch((e) => console.error('[mods] could not start:', e))
 })
