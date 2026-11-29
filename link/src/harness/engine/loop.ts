@@ -95,7 +95,12 @@ export async function runTurnLoop(opts: LoopTurnInput): Promise<LoopTurnResult> 
   let errorMessage: string | undefined
   let turns = 0
 
-  const allowedTools = opts.registry.list((t) => opts.policy.allowTool(t, opts.settings))
+  const useNativeWebSearch =
+    opts.policy.enableWebSearch && target.webSearch !== false && profile.supportsWebSearch && target.provider === 'openai-responses'
+  const allowedTools = opts.registry.list((t) => {
+    if (useNativeWebSearch && t.name === 'WebSearch') return false
+    return opts.policy.allowTool(t, opts.settings)
+  })
   const allowedToolNames = new Set(allowedTools.map((t) => t.name))
   const providerTools = allowedTools.map((t) => ({
     name: t.name,

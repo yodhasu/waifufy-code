@@ -443,7 +443,12 @@ export class WaifufySession implements SessionApi {
           const found = discoverNestedInstructions(dir, this.cwd, this.loadedNestedPaths)
           if (found.length) this.nestedInstructions.push(...found)
         },
-        askPermission: (toolName, input, reason) => this.requestPermission(toolName, input, reason),
+        askPermission: async (toolName, input, reason) => {
+          const decision = this.permissions.evaluate(toolName, input, false)
+          if (decision.behavior === 'allow') return { allow: true }
+          if (decision.behavior === 'deny') return { allow: false, message: decision.message }
+          return this.requestPermission(toolName, input, reason)
+        },
         askQuestion: (questions) => this.requestQuestion(questions),
         registerBgTask: (task, stop) => {
           this.bgTasks.set(task.id, { task, stop })

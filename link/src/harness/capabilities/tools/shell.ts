@@ -40,7 +40,7 @@ export function createBashTool(): HarnessTool {
 
       const isWin = process.platform === 'win32'
       const child = isWin
-        ? spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], {
+        ? spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command], {
             cwd: ctx.cwd,
             windowsHide: true,
             stdio: ['ignore', 'pipe', 'pipe'],

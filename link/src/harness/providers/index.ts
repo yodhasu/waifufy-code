@@ -114,7 +114,7 @@ export async function* streamProvider(
       method: built.method,
       headers: built.headers,
       body: JSON.stringify(built.body),
-      signal,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(180_000)]),
     })
   } catch (e) {
     if (signal.aborted || (e instanceof Error && e.name === 'AbortError')) {

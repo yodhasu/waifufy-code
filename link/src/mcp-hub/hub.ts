@@ -85,6 +85,11 @@ export class McpHub {
       try {
         const client = new Client({ name: 'waifufy-code', version: '0.9.0' }, { capabilities: {} })
         const t = slot.config.transport
+        const withTimeout = <T>(p: Promise<T>, ms: number, label: string): Promise<T> =>
+          Promise.race([
+            p,
+            new Promise<T>((_, rej) => setTimeout(() => rej(new Error(`${label} timed out after ${ms}ms`)), ms)),
+          ])
         if (t.type === 'stdio') {
           const transport = new StdioClientTransport({
             command: t.command,
@@ -93,21 +98,21 @@ export class McpHub {
             cwd: t.cwd ?? this.cwd,
             stderr: 'pipe',
           })
-          await client.connect(transport)
+          await withTimeout(client.connect(transport), 10_000, `connect ${slot.config.name}`)
         } else if (t.type === 'sse') {
           const transport = new SSEClientTransport(new URL(t.url), t.headers ? { requestInit: { headers: t.headers } } : undefined)
-          await client.connect(transport)
+          await withTimeout(client.connect(transport), 10_000, `connect ${slot.config.name}`)
         } else {
           const url = new URL(t.url)
           try {
             const transport = new StreamableHTTPClientTransport(url, t.headers ? { requestInit: { headers: t.headers } } : undefined)
-            await client.connect(transport)
+            await withTimeout(client.connect(transport), 10_000, `connect ${slot.config.name}`)
           } catch {
             const transport = new SSEClientTransport(url, t.headers ? { requestInit: { headers: t.headers } } : undefined)
-            await client.connect(transport)
+            await withTimeout(client.connect(transport), 10_000, `connect ${slot.config.name}`)
           }
         }
-        const listed = await client.listTools()
+        const listed = await withTimeout(client.listTools(), 10_000, `listTools ${slot.config.name}`)
         slot.client = client
         slot.status = 'connected'
         slot.error = undefined
