@@ -2,14 +2,11 @@
 // the Agent SDK with everything Claude Code would add stripped away (no preset, no settings, no built-in tools,
 // nothing saved). Both stream text, run her small tool set, and report token use.
 
-import { existsSync, readFileSync } from 'node:fs'
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { createSdkMcpServer, query, tool, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
+import { getProviderKeySync, migrateLegacyCasualKey, setProviderKey } from '../harness/providers/oauth.ts'
 import type { CasualSettings, Image } from '../protocol.ts'
-import { DATA_DIR } from '../settings.ts'
 import { childEnv } from '../shell.ts'
 
 export type ChatMsg = { role: 'user' | 'assistant'; content: string; images?: Image[] }
@@ -40,29 +37,19 @@ export interface Provider {
 const MAX_TOOL_ROUNDS = 3
 const REQUEST_TIMEOUT_MS = 90_000
 
-// ---------------------------------------------------------------- the key
-
-const KEY_FILE = join(DATA_DIR, 'casual-api.key')
+// ---------------------------------------------------------------- the key (DATA_DIR/auth/ + legacy migration)
 
 export function casualKey(): string {
   const env = process.env.WC_CASUAL_KEY?.trim()
   if (env) return env
-  try {
-    return existsSync(KEY_FILE) ? readFileSync(KEY_FILE, 'utf8').trim() : ''
-  } catch {
-    return ''
-  }
+  return getProviderKeySync('casual')
 }
 
 export const hasCasualKey = () => casualKey() !== ''
 
 export async function setCasualKey(key: string) {
-  const k = key.trim()
-  if (!k) return rm(KEY_FILE, { force: true })
-  await mkdir(DATA_DIR, { recursive: true })
-  const tmp = `${KEY_FILE}.${process.pid}.tmp`
-  await writeFile(tmp, k + '\n', { mode: 0o600 })
-  await rename(tmp, KEY_FILE)
+  await migrateLegacyCasualKey().catch(() => false)
+  await setProviderKey('casual', key)
 }
 
 // ---------------------------------------------------------------- OpenAI-compatible
@@ -74,23 +61,43 @@ type OaMsg =
 
 export function openaiProvider(c: CasualSettings, key: string, fetchFn: typeof fetch = fetch): Provider {
   const base = c.baseUrl.trim().replace(/\/+$/, '') || 'https://api.openai.com/v1'
-  const official = /api\.openai\.com/.test(base)
+  const model = c.model.trim() || 'gpt-6-luna'
+  const usesCompletionTokens = /api\.openai\.com/.test(base) || /^(o[134]|gpt-[56])/i.test(model)
+  const effort = c.reasoningEffort.trim()
   const body = (messages: OaMsg[], maxTokens: number, extra: Record<string, unknown>) => ({
-    model: c.model.trim() || 'gpt-6-luna',
+    model,
     messages,
     // Older OpenAI-compatible servers only know max_tokens; OpenAI's reasoning models only max_completion_tokens.
-    ...(official ? { max_completion_tokens: maxTokens } : { max_tokens: maxTokens }),
-    ...(c.reasoningEffort.trim() ? { reasoning_effort: c.reasoningEffort.trim() } : {}),
+    ...(usesCompletionTokens ? { max_completion_tokens: maxTokens } : { max_tokens: maxTokens }),
+    ...(effort && effort !== 'none' && effort !== 'auto' ? { reasoning_effort: effort } : {}),
     ...extra,
   })
-  const post = async (payload: unknown, signal: AbortSignal) => {
-    const res = await fetchFn(`${base}/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
-    })
-    if (!res.ok) throw new Error(`${c.model || 'The model'} answered ${res.status}: ${(await res.text()).slice(0, 300)}`)
+  const post = async (payload: Record<string, unknown>, signal: AbortSignal) => {
+    const send = (p: Record<string, unknown>) =>
+      fetchFn(`${base}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+        body: JSON.stringify(p),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
+      })
+    let res = await send(payload)
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '')
+      if (
+        res.status === 400 &&
+        'stream_options' in payload &&
+        /stream_options|unrecognized|extra_forbidden|unknown field/i.test(errText)
+      ) {
+        const withoutStreamOpts = { ...payload }
+        delete withoutStreamOpts.stream_options
+        res = await send(withoutStreamOpts)
+        if (!res.ok) {
+          throw new Error(`${c.model || 'The model'} answered ${res.status}: ${(await res.text().catch(() => '')).slice(0, 300)}`)
+        }
+        return res
+      }
+      throw new Error(`${c.model || 'The model'} answered ${res.status}: ${errText.slice(0, 300)}`)
+    }
     return res
   }
   const toOa = (m: ChatMsg): OaMsg =>
@@ -101,7 +108,7 @@ export function openaiProvider(c: CasualSettings, key: string, fetchFn: typeof f
         : { role: 'user', content: m.content }
 
   return {
-    label: c.model.trim() || 'gpt-6-luna',
+    label: model,
     async chat(req) {
       const usage: Usage = { input: 0, cached: 0, output: 0, calls: 0 }
       const messages: OaMsg[] = [{ role: 'system', content: req.system }, ...req.messages.map(toOa)]
@@ -119,7 +126,8 @@ export function openaiProvider(c: CasualSettings, key: string, fetchFn: typeof f
         const offerTools = tools && round < MAX_TOOL_ROUNDS
         const res = await post(body(messages, req.maxTokens, { stream: true, stream_options: { include_usage: true }, ...(offerTools ? { tools } : {}) }), req.signal)
         usage.calls++
-        const calls: { id: string; name: string; args: string }[] = []
+        const callMap = new Map<number, { order: number; id: string; name: string; args: string }>()
+        let orderSeq = 0
         let text = ''
         for await (const chunk of sse(res.body!)) {
           if (chunk.usage) {
@@ -134,12 +142,18 @@ export function openaiProvider(c: CasualSettings, key: string, fetchFn: typeof f
             req.onText(d.content)
           }
           for (const tc of d.tool_calls ?? []) {
-            const at = (calls[tc.index ?? 0] ??= { id: '', name: '', args: '' })
+            const idx = typeof tc.index === 'number' ? tc.index : callMap.size
+            let at = callMap.get(idx)
+            if (!at) {
+              at = { order: orderSeq++, id: '', name: '', args: '' }
+              callMap.set(idx, at)
+            }
             if (tc.id) at.id = tc.id
             if (tc.function?.name) at.name += tc.function.name
             if (tc.function?.arguments) at.args += tc.function.arguments
           }
         }
+        const calls = [...callMap.values()].sort((a, b) => a.order - b.order)
         if (!calls.length || !offerTools) return usage
         messages.push({ role: 'assistant', content: text || null, tool_calls: calls.map((x) => ({ id: x.id, type: 'function', function: { name: x.name, arguments: x.args } })) })
         for (const x of calls) {
@@ -169,33 +183,83 @@ type Chunk = {
   choices?: { delta?: { content?: string; tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[] } }[]
 }
 
-/** The data lines of a server-sent event stream, parsed, until [DONE]. */
+/** The data lines of a server-sent event stream, parsed, until [DONE]. Handles multi-line data and split frames. */
 export async function* sse(stream: ReadableStream<Uint8Array>): AsyncGenerator<Chunk> {
   const decoder = new TextDecoder()
   let buf = ''
+  let dataLines: string[] = []
+  let done = false
+
+  const tryParseBuffered = function* (force: boolean): Generator<Chunk> {
+    if (!dataLines.length) return
+    const joined = dataLines.join('\n').trim()
+    if (!joined) {
+      dataLines = []
+      return
+    }
+    if (joined === '[DONE]') {
+      dataLines = []
+      done = true
+      return
+    }
+    try {
+      const parsed = JSON.parse(joined) as Chunk
+      dataLines = []
+      yield parsed
+    } catch {
+      if (force) dataLines = []
+    }
+  }
+
+  const processLine = function* (rawLine: string): Generator<Chunk> {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
+    if (line === '') {
+      yield* tryParseBuffered(true)
+      return
+    }
+    if (line.startsWith(':')) return
+    if (!line.startsWith('data:')) return
+    const val = line[5] === ' ' ? line.slice(6) : line.slice(5)
+    if (val.trim() === '[DONE]' && dataLines.length === 0) {
+      done = true
+      return
+    }
+    dataLines.push(val)
+    yield* tryParseBuffered(false)
+  }
+
   for await (const bytes of stream as unknown as AsyncIterable<Uint8Array>) {
     buf += decoder.decode(bytes, { stream: true })
     let nl: number
     while ((nl = buf.indexOf('\n')) !== -1) {
-      const line = buf.slice(0, nl).trim()
+      const rawLine = buf.slice(0, nl)
       buf = buf.slice(nl + 1)
-      if (!line.startsWith('data:')) continue
-      const data = line.slice(5).trim()
-      if (data === '[DONE]') return
-      try {
-        yield JSON.parse(data) as Chunk
-      } catch {
-        // A keep-alive or a partial line: skip it.
-      }
+      yield* processLine(rawLine)
+      if (done) return
     }
   }
+  buf += decoder.decode()
+  if (buf.length > 0) {
+    for (const rawLine of buf.split('\n')) {
+      yield* processLine(rawLine)
+      if (done) return
+    }
+  }
+  yield* tryParseBuffered(true)
 }
 
 function parseArgs(raw: string): Record<string, string> {
+  const trimmed = (raw || '').trim()
+  if (!trimmed) return {}
   try {
-    const v = JSON.parse(raw || '{}') as Record<string, unknown>
-    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, typeof x === 'string' ? x : JSON.stringify(x)]))
-  } catch {
+    const v: unknown = JSON.parse(trimmed)
+    if (!v || typeof v !== 'object' || Array.isArray(v)) {
+      console.warn('[casual/providers] tool call arguments must be a JSON object')
+      return {}
+    }
+    return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [k, typeof x === 'string' ? x : JSON.stringify(x)]))
+  } catch (e) {
+    console.warn(`[casual/providers] failed parsing tool call arguments: ${e instanceof Error ? e.message : e}`)
     return {}
   }
 }
@@ -339,9 +403,20 @@ export function mockProvider(): Provider {
 /** The E2E suite's mock link answers casual messages from a script, unless a test asks for the real thing. */
 export const mockCasual = () => process.env.WC_MOCK === '1' && process.env.WC_REAL_CASUAL !== '1'
 
-/** The provider settings and the stored key pick: an OpenAI-compatible API when chosen and keyed, else Claude. */
+/** The provider settings and the stored key pick: an OpenAI-compatible API when chosen, or Claude when selected. */
 export function pickProvider(c: CasualSettings, o: { claudePath?: string; you: string; name: string }): Provider {
   if (mockCasual() && !process.env.WC_CASUAL_KEY) return mockProvider()
+  if (c.provider === 'claude') return claudeProvider(c, o)
   const key = casualKey()
-  return c.provider === 'openai' && key ? openaiProvider(c, key) : claudeProvider(c, o)
+  if (!key) {
+    const missing = (): never => {
+      throw new Error('No Casual API key configured. Add one in Settings → Providers or switch Casual provider to Claude.')
+    }
+    return {
+      label: c.model.trim() || 'openai (unconfigured)',
+      chat: async () => missing(),
+      complete: async () => missing(),
+    }
+  }
+  return openaiProvider(c, key)
 }

@@ -3,12 +3,18 @@
 // Only below the threshold does a critic revise her style and examples, and the revision is kept only if it wins
 // a replay of real messages. Her character card, traits and feelings are never touched: only `Tune` can change.
 
-import { EMOTIONS, type Settings } from '../protocol.ts'
+import { anthropicAdapter } from '../harness/providers/anthropic.ts'
+import { geminiAdapter } from '../harness/providers/gemini.ts'
+import { getProviderKey, getValidChatGptToken } from '../harness/providers/oauth.ts'
+import { openAiChatAdapter } from '../harness/providers/openai-chat.ts'
+import { openAiResponsesAdapter } from '../harness/providers/openai-responses.ts'
+import { completeProviderTurn, type ProviderAdapter } from '../harness/providers/types.ts'
+import { EMOTIONS, type ProviderKind, type Settings } from '../protocol.ts'
 import { addressOf, defaultSettings } from '../settings.ts'
 import { FeelParser, stripForPool } from './engine.ts'
 import type { JournalEntry, Memory, Tune } from './memory.ts'
 import { casualSystem } from './prompt.ts'
-import { claudeProvider, mockCasual, pickProvider, type Provider } from './providers.ts'
+import { claudeProvider, hasCasualKey, mockCasual, pickProvider, type Provider } from './providers.ts'
 
 /** Fewer new exchanges than this aren't worth a reflection. */
 const MIN_NEW = 6
@@ -18,14 +24,92 @@ const LINE_MAX = 300
 const REPLAYS = 3
 const RUBRIC = ['character', 'natural', 'length', 'memory', 'attunement'] as const
 
-let running = false
+const running = new Set<string>()
+
+function adapterForKind(kind: ProviderKind): ProviderAdapter {
+  switch (kind) {
+    case 'openai-responses':
+      return openAiResponsesAdapter
+    case 'openai-chat':
+      return openAiChatAdapter
+    case 'anthropic':
+      return anthropicAdapter
+    case 'gemini':
+      return geminiAdapter
+  }
+}
+
+function harnessJudgeProvider(s: Settings): Provider {
+  const target = s.harness.utility.enabled ? s.harness.utility : s.harness.casual
+  const adapter = adapterForKind(target.provider)
+  const buildAuth = async () => {
+    const apiKey = (await getProviderKey(target.provider)) || (await getProviderKey('casual')) || undefined
+    const oauthToken =
+      !apiKey && target.provider === 'openai-responses' ? await getValidChatGptToken() : undefined
+    return { apiKey, oauthToken }
+  }
+  return {
+    label: target.model,
+    async chat(req) {
+      const { apiKey, oauthToken } = await buildAuth()
+      const res = await completeProviderTurn(
+        adapter,
+        {
+          model: target.model,
+          baseUrl: target.baseUrl,
+          apiKey,
+          oauthToken,
+          system: { staticPrefix: req.system, dynamicSuffix: '', full: req.system },
+          messages: req.messages.map((m) => ({
+            role: m.role,
+            content: [{ type: 'text', text: m.content }],
+          })),
+          maxOutputTokens: req.maxTokens,
+        },
+        req.signal,
+      )
+      if (res.text) req.onText(res.text)
+      return {
+        input: res.usage.inputTokens,
+        cached: res.usage.cacheReadTokens,
+        output: res.usage.outputTokens,
+        calls: 1,
+      }
+    },
+    async complete(system, user, signal, maxTokens = 1500) {
+      const { apiKey, oauthToken } = await buildAuth()
+      const res = await completeProviderTurn(
+        adapter,
+        {
+          model: target.model,
+          baseUrl: target.baseUrl,
+          apiKey,
+          oauthToken,
+          system: { staticPrefix: system, dynamicSuffix: '', full: system },
+          messages: [{ role: 'user', content: [{ type: 'text', text: user }] }],
+          maxOutputTokens: maxTokens,
+        },
+        signal,
+      )
+      return res.text
+    },
+  }
+}
+
+function judgeProvider(s: Settings, ctx: { claudePath?: string; you: string; name: string }): Provider {
+  if (mockCasual() && !process.env.WC_CASUAL_KEY) return pickProvider(s.casual, ctx)
+  if (s.harness?.engine === 'waifufy') {
+    return hasCasualKey() ? pickProvider(s.casual, ctx) : harnessJudgeProvider(s)
+  }
+  return s.casual.learnWith === 'casual' ? pickProvider(s.casual, ctx) : claudeProvider(s.casual, ctx)
+}
 
 export type LearnOptions = { settings: Settings; memory: Memory; claudePath?: string; idleMs: number; force?: boolean }
 export type LearnResult = { skipped?: string; overall?: number; facts?: number; revised?: boolean; kept?: boolean }
 
 /** Starts a reflection in the background when enough has been said and she's been quiet long enough. */
 export function scheduleLearning(o: LearnOptions) {
-  if (running) return
+  if (running.has(o.memory.dir)) return
   void learn(o).then(
     (r) => r.skipped || console.log(`[learn] ${JSON.stringify(r)}`),
     (e) => console.warn(`[learn] failed: ${e instanceof Error ? e.message : e}`),
@@ -33,7 +117,8 @@ export function scheduleLearning(o: LearnOptions) {
 }
 
 export async function learn(o: LearnOptions): Promise<LearnResult> {
-  if (running) return { skipped: 'already running' }
+  const lockKey = o.memory.dir
+  if (running.has(lockKey)) return { skipped: 'already running' }
   const { memory, settings: s } = o
   const state = memory.learnState()
   const fresh = memory.readJournal(state.learned)
@@ -41,12 +126,12 @@ export async function learn(o: LearnOptions): Promise<LearnResult> {
   // Quiet means they've been quiet: her own messages don't keep the reflection waiting.
   const lastHeard = [...fresh].reverse().find((e) => e.you)?.at ?? fresh.at(-1)?.at ?? 0
   if (!o.force && Date.now() - lastHeard < o.idleMs * 0.9) return { skipped: 'not idle yet' }
-  running = true
+  running.add(lockKey)
   const abort = new AbortController()
   const name = s.waifu.name.trim() || defaultSettings().waifu.name
   const you = addressOf(s)
   const ctx = { claudePath: o.claudePath, you, name }
-  const judge: Provider = s.casual.learnWith === 'casual' || mockCasual() ? pickProvider(s.casual, ctx) : claudeProvider(s.casual, ctx)
+  const judge: Provider = judgeProvider(s, ctx)
   try {
     const recent = fresh.slice(-READ_MAX)
     const transcript = lines(recent, you, name)
@@ -99,7 +184,7 @@ export async function learn(o: LearnOptions): Promise<LearnResult> {
     await memory.setLearnState({ learned: state.learned + fresh.length, lastRunAt: Date.now() })
     return result
   } finally {
-    running = false
+    running.delete(lockKey)
   }
 }
 
@@ -150,16 +235,27 @@ async function replayWins(
   s: Settings, memory: Memory, oldTune: Tune, candidate: Omit<Tune, 'rev' | 'at'>, recent: JournalEntry[],
   judge: Provider, ctx: { claudePath?: string; you: string; name: string }, signal: AbortSignal,
 ): Promise<boolean> {
-  const chat = pickProvider(s.casual, ctx)
+  const chat = s.harness?.engine === 'waifufy' && !hasCasualKey() && !mockCasual() ? harnessJudgeProvider(s) : pickProvider(s.casual, ctx)
   const system = casualSystem(s, { ...oldTune, ...candidate }, memory.notes(), false)
-  const cases = recent.slice(-REPLAYS)
+  const cases = recent.filter((e) => !e.own && e.you.trim().length > 0).slice(-REPLAYS)
+  if (!cases.length) return false
   const fresh: string[] = []
-  for (const [i, c] of cases.entries()) {
-    const before = recent.slice(Math.max(0, recent.length - REPLAYS - 4 + i), recent.length - REPLAYS + i)
-    const messages = [
-      ...before.flatMap((e) => [{ role: 'user' as const, content: e.you }, { role: 'assistant' as const, content: e.her }]),
-      { role: 'user' as const, content: c.you },
-    ]
+  for (const c of cases) {
+    const idx = recent.indexOf(c)
+    const before = recent.slice(Math.max(0, idx - 4), idx)
+    const messages: { role: 'user' | 'assistant'; content: string }[] = []
+    for (const e of before) {
+      if (e.you.trim()) {
+        if (messages.at(-1)?.role === 'user') messages.at(-1)!.content += `\n${e.you}`
+        else messages.push({ role: 'user', content: e.you })
+      }
+      if (e.her.trim()) {
+        if (messages.at(-1)?.role === 'assistant') messages.at(-1)!.content += `\n${e.her}`
+        else if (messages.length > 0) messages.push({ role: 'assistant', content: e.her })
+      }
+    }
+    if (messages.at(-1)?.role === 'user') messages.at(-1)!.content += `\n${c.you}`
+    else messages.push({ role: 'user', content: c.you })
     let raw = ''
     const feel = new FeelParser((d) => (raw += d))
     await chat.chat({ system, messages, maxTokens: 500, signal, onText: (d) => feel.feed(d) })

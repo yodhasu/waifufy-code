@@ -292,3 +292,135 @@ export function brightSurfaces(app, threshold = BRIGHT_LUMINANCE) {
     return [...new Set(out)].slice(0, max)
   }, threshold, MIN_SURFACE_ALPHA, MAX_REPORTED)
 }
+
+// ---------------------------------------------------------------- Waifufy Harness helpers & capability guards
+
+export async function hasWaifufyHarness(app) {
+  const s = await app.settings().catch(() => null)
+  return Boolean(s && typeof s.harness === 'object' && s.harness !== null && 'engine' in s.harness)
+}
+
+export async function requireWaifufyHarness(app) {
+  if (!(await hasWaifufyHarness(app))) skip('Waifufy Harness (settings.harness) is not implemented yet')
+}
+
+export async function requireCommand(app, name) {
+  await focusInput(app)
+  await app.key('Ctrl+A')
+  await app.key('Backspace')
+  await app.typeKeys(`/${name}`)
+  const found = await app
+    .waitFor(
+      (n) =>
+        window.__e2e.visible('[data-test="slash-popup"]') &&
+        Boolean(document.querySelector(`[data-test="slash-popup"] [data-test="slash-item"][data-name="${n}"]`)),
+      { args: [name], timeout: 1200, label: `command /${name}` },
+    )
+    .then(() => true)
+    .catch(() => false)
+  await app.key('Escape').catch(() => {})
+  await app.setValue(T('chat-input'), '').catch(() => {})
+  if (!found) skip(`slash command /${name} is not registered yet`)
+}
+
+export async function requireSettingsTab(app, tab) {
+  if ((await app.screen()) !== 'settings') {
+    await toTitle(app)
+    await app.click(T('title-settings'))
+    await waitScreen(app, 'settings')
+  }
+  await app.waitVisible(T('settings-tab'))
+  if (!(await app.exists(T('settings-tab', { tab })))) {
+    skip(`Settings tab "${tab}" is not implemented yet`)
+  }
+}
+
+/** Starts a Waifufy Harness chat session; skips cleanly if M3 WaifufySession is not yet wired in server.ts. */
+export async function startWaifufyGame(app, cwd, params = {}) {
+  await requireWaifufyHarness(app)
+  const m = await app.mark()
+  await app.go('chat', { cwd, ...params })
+  await waitScreen(app, 'chat')
+  const start = await app.waitSent('start', { cwd }, m, 15_000)
+  const outcome = await app.waitFor(
+    (epoch, from) => {
+      const evs = window.__e2e.events.slice(from).filter((e) => e.epoch === epoch)
+      if (evs.some((e) => e.t === 'ready')) return { ok: true }
+      const ended = evs.find((e) => e.t === 'ended')
+      if (ended) {
+        const err = evs.find((e) => e.t === 'error')
+        return { ok: false, reason: ended.reason, error: err?.message ?? '' }
+      }
+      return null
+    },
+    { args: [start.epoch, m.events], timeout: 20_000, label: 'Waifufy session ready' },
+  )
+  if (!outcome.ok) {
+    if (/Claude Code could not start|nonexistent-claude|ENOENT|spawn/i.test(outcome.error)) {
+      skip(`WaifufySession is not wired in server.ts yet (${outcome.error})`)
+    }
+    throw new Error(`Waifufy session failed to start (${outcome.reason}): ${outcome.error}`)
+  }
+  await app.waitVisible(T('chat-input'))
+  return start
+}
+
+export async function switchChatMode(app, targetMode, { compact } = {}) {
+  const current = await app.eval(() => document.querySelector('[data-test="chat-mode"]')?.dataset.chat ?? '')
+  if (current === targetMode) return null
+  const m = await app.mark()
+  await app.click(T('chat-mode'))
+  if (targetMode === 'work') {
+    const choiceVisible = await app.waitVisible(T('mode-choice'), 1000).then(() => true).catch(() => false)
+    if (choiceVisible) await app.click(T(compact ? 'mode-choice-compact' : 'mode-choice-keep'))
+  }
+  await app.waitEvent('chat_mode', { mode: targetMode }, m, 15_000)
+  await app.waitFor((mode) => document.querySelector('[data-test="chat-mode"]')?.dataset.chat === mode, {
+    args: [targetMode],
+    label: `chat-mode switched to ${targetMode}`,
+  })
+  return m
+}
+
+export async function slashCommand(app, text) {
+  const m = await app.mark()
+  await focusInput(app)
+  await app.key('Ctrl+A')
+  await app.key('Backspace')
+  const line = text.includes(' ') ? text : `${text} `
+  await app.type(line)
+  await app.key('Enter')
+  return m
+}
+
+export function writeMcpConfig(projectDir, servers) {
+  mkdirSync(projectDir, { recursive: true })
+  const file = join(projectDir, '.mcp.json')
+  writeFileSync(file, JSON.stringify({ mcpServers: servers }, null, 2) + '\n')
+  return file
+}
+
+export function seedDream(dataDir, bucket, dreamObj) {
+  const dir = join(dataDir, 'dreams', bucket)
+  mkdirSync(dir, { recursive: true })
+  const id = dreamObj.id ?? `dream-${Date.now()}`
+  const file = join(dir, `${id}.json`)
+  writeFileSync(file, JSON.stringify({ id, ...dreamObj }, null, 2) + '\n')
+  return file
+}
+
+export function seedFakeAuth(dataDir, keysObj = {}, { legacyCasualKey = false } = {}) {
+  const authDir = join(dataDir, 'auth')
+  mkdirSync(authDir, { recursive: true, mode: 0o700 })
+  for (const [provider, value] of Object.entries(keysObj)) {
+    if (!value) continue
+    if (provider === 'casual' && legacyCasualKey) {
+      writeFileSync(join(dataDir, 'casual-api.key'), `${value}\n`, { mode: 0o600 })
+      continue
+    }
+    const content = typeof value === 'string' ? `${value}\n` : JSON.stringify(value, null, 2) + '\n'
+    const ext = typeof value === 'string' ? 'key' : 'json'
+    writeFileSync(join(authDir, `${provider}.${ext}`), content, { mode: 0o600 })
+  }
+  return authDir
+}

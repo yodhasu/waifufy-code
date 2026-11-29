@@ -3,8 +3,9 @@
 // message meant to her (the <feel> line); it never sets how she feels. Nothing here is shown: the mood leaks
 // out through her tone (a note to the model), her resting face and her voice speed.
 
+import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdir, rename, writeFile } from 'node:fs/promises'
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { AFFECTION_LEVELS } from '../affection.ts'
 import type { Emotion } from '../protocol.ts'
@@ -176,7 +177,8 @@ export function voiceSpeed(h: Heart): number {
 // ---------------------------------------------------------------- persistence (one heart per character)
 
 const DIR = join(DATA_DIR, 'heart')
-const fileOf = (slug: string) => join(DIR, `${slug || 'character'}.json`)
+const safeSlug = (slug: string) => (slug || 'character').replace(/[^a-zA-Z0-9_-]/g, '_') || 'character'
+const fileOf = (slug: string) => join(DIR, `${safeSlug(slug)}.json`)
 
 export function loadHeart(slug: string, t: Traits): Heart {
   try {
@@ -198,9 +200,15 @@ let writes: Promise<unknown> = Promise.resolve()
 export function saveHeart(slug: string, h: Heart) {
   const run = writes.then(async () => {
     await mkdir(DIR, { recursive: true })
-    const tmp = `${fileOf(slug)}.${process.pid}.tmp`
-    await writeFile(tmp, JSON.stringify(h))
-    await rename(tmp, fileOf(slug))
+    const dest = fileOf(slug)
+    const tmp = `${dest}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+    try {
+      await writeFile(tmp, JSON.stringify(h))
+      await rename(tmp, dest)
+    } catch (e) {
+      await rm(tmp, { force: true }).catch(() => {})
+      throw e
+    }
   })
   writes = run.catch(() => {})
   return run

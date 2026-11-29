@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { claudeExecutable } from './auth.ts'
@@ -49,17 +50,32 @@ export function settingsFiles(cwd: string) {
   return Promise.all((['user', 'project', 'local'] as const).map((s) => readSettings(s, cwd)))
 }
 
+const writeQueues = new Map<string, Promise<unknown>>()
+function serialFor<T>(filePath: string, fn: () => Promise<T>): Promise<T> {
+  const prev = writeQueues.get(filePath) ?? Promise.resolve()
+  const run = prev.then(fn)
+  writeQueues.set(filePath, run.catch(() => {}))
+  return run
+}
+
 /** Applies `edits` to one settings file and writes it atomically. Refuses a file that isn't valid JSON. */
-export async function editSettings(source: SettingsSource, cwd: string, edits: SettingsEdit[]) {
-  const file = await readSettings(source, cwd)
-  if (file.error) throw new Error(`${file.path}: ${file.error}. Fix it by hand first.`)
-  const json = file.json
-  for (const e of edits) applyEdit(json, e)
-  await mkdir(dirname(file.path), { recursive: true })
-  const tmp = `${file.path}.${process.pid}.tmp`
-  await writeFile(tmp, `${JSON.stringify(json, null, 2)}\n`, 'utf8')
-  await rename(tmp, file.path)
-  return readSettings(source, cwd)
+export function editSettings(source: SettingsSource, cwd: string, edits: SettingsEdit[]) {
+  return serialFor(settingsPath(source, cwd), async () => {
+    const file = await readSettings(source, cwd)
+    if (file.error) throw new Error(`${file.path}: ${file.error}. Fix it by hand first.`)
+    const json = file.json
+    for (const e of edits) applyEdit(json, e)
+    await mkdir(dirname(file.path), { recursive: true })
+    const tmp = `${file.path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+    try {
+      await writeFile(tmp, `${JSON.stringify(json, null, 2)}\n`, 'utf8')
+      await rename(tmp, file.path)
+    } catch (e) {
+      await rm(tmp, { force: true }).catch(() => {})
+      throw e
+    }
+    return readSettings(source, cwd)
+  })
 }
 
 function applyEdit(root: Record<string, unknown>, e: SettingsEdit) {

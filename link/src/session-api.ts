@@ -1,7 +1,35 @@
-import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk'
 import type { Mood } from './affection.ts'
 import type { Mods } from './mods/index.ts'
 import type { ChatMode, CtlOp, Image, PermissionModeName, SessionEvent, Settings } from './protocol.ts'
+
+export type PermissionUpdateDestination = 'userSettings' | 'projectSettings' | 'localSettings' | 'session' | 'cliArg'
+export type PermissionRuleValue = { toolName: string; ruleContent?: string }
+export type HarnessPermissionUpdate =
+  | { type: 'addRules' | 'replaceRules' | 'removeRules'; rules: PermissionRuleValue[]; behavior: 'allow' | 'deny' | 'ask'; destination: PermissionUpdateDestination }
+  | { type: 'setMode'; mode: PermissionModeName | 'dontAsk'; destination: PermissionUpdateDestination }
+  | { type: 'addDirectories' | 'removeDirectories'; directories: string[]; destination: PermissionUpdateDestination }
+
+export type ToolPermissionResult =
+  | { behavior: 'allow'; updatedInput?: Record<string, unknown>; updatedPermissions?: HarnessPermissionUpdate[]; toolUseID?: string }
+  | { behavior: 'deny'; message: string; interrupt?: boolean; toolUseID?: string }
+
+export type ToolPermissionOptions = {
+  signal: AbortSignal
+  suggestions?: HarnessPermissionUpdate[]
+  blockedPath?: string
+  mcpServer?: { name: string; source: string }
+  decisionReason?: string
+  toolUseID: string
+  agentID?: string
+  requestId: string
+  title?: string
+  displayName?: string
+  description?: string
+  suppressAlwaysAllowRule?: boolean
+  defaultToNo?: boolean
+}
+
+export type PermitTool = (toolName: string, input: Record<string, unknown>, options: ToolPermissionOptions) => Promise<ToolPermissionResult | null>
 
 /** Contract between server.ts and a session implementation: session.ts (real SDK) or mock.ts (E2E tests). */
 export type SessionOptions = {
@@ -47,7 +75,7 @@ export interface SessionApi {
   /** Adds a user-role text to the transcript without a turn (a casual exchange, so work mode remembers it). */
   appendContext(text: string): void
   /** The permission check a side run (her casual toolkit) asks through: the same prompts as the session's own tools. */
-  permit: CanUseTool
+  permit: PermitTool
   /** Work or casual (casual/modes.ts wraps every session with it). `compact`: back to work from a summary. */
   setChatMode?(mode: ChatMode, compact?: boolean): Promise<void>
   /** A client's composer has a draft or not (casual/modes.ts): her own messages wait while anyone types. */

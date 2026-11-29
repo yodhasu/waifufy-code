@@ -19,13 +19,19 @@ const SETUP_TIMEOUT_MS = 2 * TEST_TIMEOUT_MS
 const NOTE_WIDTH = 110
 /** Requirements the E2E suite does not cover: packaging and dev mode are checked by building. */
 const OUT_OF_SCOPE = { R47: 'installer build (npm run build:installer)', R49: 'dev mode (npm run dev)' }
-// R1–R49 are the V1 requirements (docs/V1.md), R50–R78 V0.5's (docs/V0.5.md), R79–R82 V0.7's (docs/V0.7.md), R83 on V0.7.2's (docs/V0.7.2.md).
-const REQUIREMENTS = Array.from({ length: 82 }, (_, k) => `R${k + 1}`)
+// R1–R49 are the V1 requirements (docs/V1.md), R50–R78 V0.5's (docs/V0.5.md), R79–R82 V0.7's (docs/V0.7.md),
+// M1–M2 Mod requirements, and W1–W12 Waifufy Harness requirements.
+const REQUIREMENTS = [
+  ...Array.from({ length: 82 }, (_, k) => `R${k + 1}`),
+  'M1',
+  'M2',
+  ...Array.from({ length: 12 }, (_, k) => `W${k + 1}`),
+]
 
 const args = process.argv.slice(2)
 const strict = args.includes('--strict')
 const terms = args.filter((s) => !s.startsWith('--'))
-const isReq = (s) => /^R\d+$/i.test(s)
+const isReq = (s) => /^(R|M|W)\d+$/i.test(s)
 const reqTerms = terms.filter(isReq).map((s) => s.toUpperCase())
 const fileTerms = terms.filter((s) => !isReq(s))
 const selected = (base, test) =>
@@ -44,16 +50,32 @@ function withTimeout(promise, ms, what) {
 const results = []
 const record = (file, test, status, ms, error) => results.push({ file, name: test.name, r: [test.r].flat(), status, ms, error })
 
+const ENGINE_OVERRIDE = process.env.WC_E2E_ENGINE
+
 /** A scenario's launch options; a function, so a file can create what it needs only when it runs. */
-const launchOptions = (mod, base) => ({ ...(typeof mod.launch === 'function' ? mod.launch() : mod.launch), tag: base })
+async function launchOptions(mod, base, ctx) {
+  const raw = typeof mod.launch === 'function' ? await mod.launch(ctx) : mod.launch
+  const opts = { ...raw, tag: base }
+  if (ENGINE_OVERRIDE && !opts.engine && opts.mock !== false) opts.engine = ENGINE_OVERRIDE
+  return opts
+}
 
 /** A fresh app (and the file's setup) for `ctx`; on failure every test in `rest` is recorded as failed. */
 async function boot(mod, base, ctx, rest) {
+  let opts
   try {
-    ctx.app = await launch(launchOptions(mod, base))
+    opts = await launchOptions(mod, base, ctx)
+  } catch (e) {
+    for (const t of rest) record(base, t, 'FAIL', 0, `launch options: ${e.message}`)
+    console.log(`  ✗ could not prepare launch: ${e.message}`)
+    return false
+  }
+  try {
+    ctx.app = await launch(opts)
   } catch (e) {
     for (const t of rest) record(base, t, 'FAIL', 0, `launch: ${e.message}`)
     console.log(`  ✗ could not launch: ${e.message}`)
+    await mod.teardown?.(ctx).catch(() => {})
     return false
   }
   try {
@@ -64,6 +86,7 @@ async function boot(mod, base, ctx, rest) {
     console.log(`  ✗ setup failed: ${e.message}`)
     await ctx.app.screenshot(`${base}-setup-FAIL`).catch(() => {})
     await ctx.app.close()
+    await mod.teardown?.(ctx).catch(() => {})
     return false
   }
 }
@@ -78,42 +101,47 @@ async function runFile(f) {
   const ctx = { project: makeProject(), file: base, log: (s) => console.log(`    ${s}`) }
   if (!(await boot(mod, base, ctx, tests))) return
   let timedOut = false
-  for (const [k, t] of tests.entries()) {
-    // A test that timed out is still running and would keep driving this app under the next one, so the next
-    // test gets a fresh app. So does every test after one that made the app exit.
-    if (timedOut || !ctx.app.alive()) {
-      console.log(`  ↻ relaunching: ${timedOut ? 'the timed-out test may still be driving the app' : 'the app exited'}`)
-      await ctx.app.close()
-      if (!(await boot(mod, base, ctx, tests.slice(k)))) return
-    }
-    timedOut = false
-    const { app } = ctx
-    const started = Date.now()
-    const loads = app.navigations()
-    const errors = app.pageErrors().length
-    const label = `[${[t.r].flat().join(' ')}] ${t.name}`
-    try {
-      await withTimeout(t.run(ctx), t.timeout ?? TEST_TIMEOUT_MS, label)
-      record(base, t, 'PASS', Date.now() - started)
-      console.log(`  ✓ ${label}`)
-    } catch (e) {
-      if (e instanceof Skip) {
-        record(base, t, 'SKIP', Date.now() - started, e.message)
-        console.log(`  - ${label}: SKIP ${e.message}`)
-        continue
+  try {
+    for (const [k, t] of tests.entries()) {
+      // A test that timed out is still running and would keep driving this app under the next one, so the next
+      // test gets a fresh app. So does every test after one that made the app exit.
+      if (timedOut || !ctx.app.alive()) {
+        console.log(`  ↻ relaunching: ${timedOut ? 'the timed-out test may still be driving the app' : 'the app exited'}`)
+        await ctx.app.close()
+        await mod.teardown?.(ctx).catch(() => {})
+        if (!(await boot(mod, base, ctx, tests.slice(k)))) return
       }
-      const notes = [
-        app.navigations() > loads ? 'the page reloaded during the test (a source file changed?)' : '',
-        ...app.pageErrors().slice(errors).map((x) => `page error: ${x}`),
-      ].filter(Boolean)
-      const message = [e.message, ...notes].join('\n      ')
-      record(base, t, 'FAIL', Date.now() - started, message)
-      console.log(`  ✗ ${label}\n      ${message}`)
-      await app.screenshot(`${base}-${[t.r].flat()[0]}-FAIL`).catch(() => {})
-      timedOut = e instanceof Timeout
+      timedOut = false
+      const { app } = ctx
+      const started = Date.now()
+      const loads = app.navigations()
+      const errors = app.pageErrors().length
+      const label = `[${[t.r].flat().join(' ')}] ${t.name}`
+      try {
+        await withTimeout(t.run(ctx), t.timeout ?? TEST_TIMEOUT_MS, label)
+        record(base, t, 'PASS', Date.now() - started)
+        console.log(`  ✓ ${label}`)
+      } catch (e) {
+        if (e instanceof Skip) {
+          record(base, t, 'SKIP', Date.now() - started, e.message)
+          console.log(`  - ${label}: SKIP ${e.message}`)
+          continue
+        }
+        const notes = [
+          app.navigations() > loads ? 'the page reloaded during the test (a source file changed?)' : '',
+          ...app.pageErrors().slice(errors).map((x) => `page error: ${x}`),
+        ].filter(Boolean)
+        const message = [e.message, ...notes].join('\n      ')
+        record(base, t, 'FAIL', Date.now() - started, message)
+        console.log(`  ✗ ${label}\n      ${message}`)
+        await app.screenshot(`${base}-${[t.r].flat()[0]}-FAIL`).catch(() => {})
+        timedOut = e instanceof Timeout
+      }
     }
+  } finally {
+    await ctx.app?.close().catch(() => {})
+    await mod.teardown?.(ctx).catch(() => {})
   }
-  await ctx.app.close()
 }
 
 try {

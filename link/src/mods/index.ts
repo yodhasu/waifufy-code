@@ -2,6 +2,7 @@
 // manifest's defaultEnabled), their backends, settings, app events and capability calls. server.ts owns the
 // WebSocket; everything here reaches the app through the `broadcast` it is given.
 
+import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
@@ -45,6 +46,8 @@ export class Mods extends EventEmitter {
   private errors = new Map<string, string>()
   /** Per-mod queue, so two quick toggles never race two starts. */
   private queue = new Map<string, Promise<void>>()
+  /** Per-mod settings write queue, serializing read-modify-write atomic saves. */
+  private settingsQueue = new Map<string, Promise<void>>()
 
   constructor(o: ModsOptions) {
     super()
@@ -220,19 +223,38 @@ export class Mods extends EventEmitter {
   async setSettings(id: string, values: Record<string, unknown>): Promise<void> {
     const m = this.find(id)
     if (!m?.manifest) throw new Error(`no mod ${id}`)
-    const plain = this.readStored(id)
-    const secret: Record<string, unknown> = { ...this.secrets.get(id) }
     for (const [key, v] of Object.entries(values)) {
       const f = m.manifest.settings.find((x) => x.key === key)
       if (!f) throw new Error(`${id} has no setting "${key}"`)
       if (!valid(f, v)) throw new Error(`setting "${key}" must be ${EXPECTED[f.type]}`)
-      if (f.type === 'secret') secret[key] = v
-      else plain[key] = v
     }
-    writeFileSync(this.settingsFile(id), JSON.stringify(plain, null, 2) + '\n')
-    this.secrets.set(id, secret)
-    this.host.settingsChanged(id, this.values(m, true))
-    this.changed()
+    const prev = this.settingsQueue.get(id) ?? Promise.resolve()
+    const run = prev.then(async () => {
+      const currentMod = this.find(id)
+      if (!currentMod?.manifest) throw new Error(`no mod ${id}`)
+      const plain = this.readStored(id)
+      const secret: Record<string, unknown> = { ...this.secrets.get(id) }
+      for (const [key, v] of Object.entries(values)) {
+        const f = currentMod.manifest.settings.find((x) => x.key === key)!
+        if (f.type === 'secret') secret[key] = v
+        else plain[key] = v
+      }
+      const dest = this.settingsFile(id)
+      mkdirSync(dirname(dest), { recursive: true })
+      const tmp = `${dest}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+      try {
+        writeFileSync(tmp, JSON.stringify(plain, null, 2) + '\n')
+        renameSync(tmp, dest)
+      } catch (e) {
+        rmSync(tmp, { force: true })
+        throw e
+      }
+      this.secrets.set(id, secret)
+      this.host.settingsChanged(id, this.values(currentMod, true))
+      this.changed()
+    })
+    this.settingsQueue.set(id, run.catch(() => {}))
+    return run
   }
 
   list(): ModInfo[] {

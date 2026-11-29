@@ -112,9 +112,15 @@ export async function readCard(id: string): Promise<WaifuCard | undefined> {
 
 async function writeCard(c: WaifuCard) {
   await mkdir(CARDS_DIR, { recursive: true })
-  const tmp = `${fileOf(c.id)}.${process.pid}.tmp`
-  await writeFile(tmp, JSON.stringify(c, null, 2) + '\n')
-  await rename(tmp, fileOf(c.id))
+  const dest = fileOf(c.id)
+  const tmp = `${dest}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+  try {
+    await writeFile(tmp, JSON.stringify(c, null, 2) + '\n')
+    await rename(tmp, dest)
+  } catch (e) {
+    await rm(tmp, { force: true }).catch(() => {})
+    throw e
+  }
 }
 
 export async function listCards(): Promise<CardSummary[]> {
@@ -217,7 +223,15 @@ export async function exportCard(id: string, path: string) {
   if (!c) throw new Error('That card no longer exists.')
   const out = { ...c, look: { ...c.look, modelsDir: '', mmdFile: c.look.mmdFile ? basename(c.look.mmdFile) : '' } }
   const target = path.endsWith(CARD_EXT) ? path : `${path.replace(/\.json$/i, '')}${CARD_EXT}`
-  await writeFile(target, JSON.stringify(out, null, 2) + '\n')
+  await mkdir(dirname(target), { recursive: true })
+  const tmp = `${target}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+  try {
+    await writeFile(tmp, JSON.stringify(out, null, 2) + '\n')
+    await rename(tmp, target)
+  } catch (e) {
+    await rm(tmp, { force: true }).catch(() => {})
+    throw e
+  }
   return target
 }
 

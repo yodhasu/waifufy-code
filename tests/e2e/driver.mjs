@@ -901,21 +901,40 @@ export async function openPhone(pair, { viewport = '412x915@2.625', boot = true 
 }
 
 export async function launch(options = {}) {
-  const { wizard = false, settings, mock = true, env: extra, target = process.env.WC_E2E_TARGET || 'app', tag = 'run' } = options
+  const {
+    wizard = false,
+    settings,
+    seedData,
+    engine = process.env.WC_E2E_ENGINE,
+    mock = true,
+    env: extra,
+    target = process.env.WC_E2E_TARGET || 'app',
+    tag = 'run',
+    secondary = false,
+    cdpPort: requestedCdpPort,
+  } = options
+  const cdpPort = requestedCdpPort ?? (secondary ? await freePort() : CDP_PORT)
   // The previous launch's browser may still be exiting.
   const portDeadline = Date.now() + PORT_FREE_MS
-  while (await probe(`http://127.0.0.1:${CDP_PORT}/json/version`)) {
-    if (Date.now() > portDeadline) throw new Error(`something already listens on CDP port ${CDP_PORT}; close it or set WC_CDP_PORT`)
+  while (await probe(`http://127.0.0.1:${cdpPort}/json/version`)) {
+    if (Date.now() > portDeadline) throw new Error(`something already listens on CDP port ${cdpPort}; close it or set WC_CDP_PORT`)
     await sleep(POLL_MS * 4)
   }
   const dataDir = mkdtempSync(join(tmpdir(), 'wc-e2e-'))
-  if (!wizard || settings) {
-    const seed = seedSettings(wizard ? merge(settings, { onboarded: false }) : settings)
+  if (!wizard || settings || engine) {
+    const enginePatch = engine
+      ? { harness: { engine } }
+      : mock && !settings?.harness?.engine
+        ? { harness: { engine: 'claude' } }
+        : undefined
+    const base = enginePatch ? merge(enginePatch, settings ?? {}) : settings
+    const seed = seedSettings(wizard ? merge(base, { onboarded: false }) : base)
     writeFileSync(join(dataDir, 'settings.json'), JSON.stringify(seed, null, 2))
   }
+  if (typeof seedData === 'function') await seedData(dataDir)
   // Test projects (lib.mjs makeProject) count as trusted, as a folder you already trusted in the terminal would.
   // Its own phone port (the pairing link carries it), so the suite runs beside an installed app holding 47920.
-  const env = { ...process.env, WC_TRUST_FOLDERS: PROJECTS_ROOT, WC_REMOTE_PORT: TEST_REMOTE_PORT, ...extra, WC_DATA_DIR: dataDir, WC_CDP_PORT: String(CDP_PORT) }
+  const env = { ...process.env, WC_TRUST_FOLDERS: PROJECTS_ROOT, WC_REMOTE_PORT: TEST_REMOTE_PORT, ...extra, WC_DATA_DIR: dataDir, WC_CDP_PORT: String(cdpPort) }
   if (mock) env.WC_MOCK = '1'
   else delete env.WC_MOCK
   await ensureVite()
@@ -947,7 +966,7 @@ export async function launch(options = {}) {
       procs.push(
         spawn(browser, [
           ...headless,
-          `--remote-debugging-port=${CDP_PORT}`,
+          `--remote-debugging-port=${cdpPort}`,
           `--user-data-dir=${join(dataDir, 'browser')}`,
           '--no-first-run',
           '--no-default-browser-check',
@@ -963,7 +982,7 @@ export async function launch(options = {}) {
 
     const deadline = Date.now() + CDP_BOOT_MS
     const isApp = (u) => u.startsWith(VITE_URL) || /^(tauri|https?:\/\/tauri\.)/.test(u)
-    const page = await pageTarget(CDP_PORT, deadline, (u) => (target === 'app' ? isApp(u) : u === 'about:blank'))
+    const page = await pageTarget(cdpPort, deadline, (u) => (target === 'app' ? isApp(u) : u === 'about:blank'))
     if (target === 'app' && !page.url.startsWith(VITE_URL)) {
       console.log(`    warning: the app loads ${page.url}, an embedded dist snapshot (a \`tauri build\`), not Vite; it may be stale`)
     }

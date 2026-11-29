@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -39,13 +40,27 @@ export const hasVoiceKey = () => voiceKey() !== ''
 /** Whether this session speaks: on, a key stored, and a voice picked. */
 export const voiceActive = (v: VoiceSettings) => v.enabled && v.voiceId.trim() !== '' && hasVoiceKey()
 
-export async function setVoiceKey(key: string) {
-  const k = key.trim()
-  if (!k) return rm(KEY_FILE, { force: true })
-  await mkdir(DATA_DIR, { recursive: true })
-  const tmp = `${KEY_FILE}.${process.pid}.tmp`
-  await writeFile(tmp, k + '\n', { mode: 0o600 })
-  await rename(tmp, KEY_FILE)
+let keyQueue: Promise<unknown> = Promise.resolve()
+
+export function setVoiceKey(key: string): Promise<void> {
+  const run = keyQueue.then(async () => {
+    const k = key.trim()
+    if (!k) {
+      await rm(KEY_FILE, { force: true })
+      return
+    }
+    await mkdir(DATA_DIR, { recursive: true })
+    const tmp = `${KEY_FILE}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+    try {
+      await writeFile(tmp, k + '\n', { mode: 0o600 })
+      await rename(tmp, KEY_FILE)
+    } catch (e) {
+      await rm(tmp, { force: true }).catch(() => {})
+      throw e
+    }
+  })
+  keyQueue = run.catch(() => {})
+  return run
 }
 
 const cache = new Map<string, Clip>()

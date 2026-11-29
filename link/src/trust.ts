@@ -1,5 +1,6 @@
+import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { DATA_DIR } from './settings.ts'
@@ -83,15 +84,29 @@ export function isTrusted(cwd: string) {
   return covered(cwd, cliTrusted()) || covered(cwd, appTrusted())
 }
 
-/** Records that the user accepted the trust dialog for `cwd`. Atomic, like the other app files. */
-export async function acceptTrust(cwd: string) {
-  const current = (readJson(FILE) as Partial<TrustFile> | undefined)?.folders
-  const folders = Array.isArray(current) ? current.filter((f) => typeof f === 'string') : []
-  if (folders.some((f) => key(f) === key(cwd))) return
-  await mkdir(DATA_DIR, { recursive: true })
-  const tmp = `${FILE}.${process.pid}.tmp`
-  await writeFile(tmp, JSON.stringify({ version: 1, folders: [...folders, resolve(cwd)] } satisfies TrustFile, null, 2) + '\n')
-  await rename(tmp, FILE)
+let queue: Promise<unknown> = Promise.resolve()
+function serial<T>(fn: () => Promise<T>): Promise<T> {
+  const run = queue.then(fn)
+  queue = run.catch(() => {})
+  return run
+}
+
+/** Records that the user accepted the trust dialog for `cwd`. Atomic and serialized across concurrent calls. */
+export function acceptTrust(cwd: string): Promise<void> {
+  return serial(async () => {
+    const current = (readJson(FILE) as Partial<TrustFile> | undefined)?.folders
+    const folders = Array.isArray(current) ? current.filter((f) => typeof f === 'string') : []
+    if (folders.some((f) => key(f) === key(cwd))) return
+    await mkdir(DATA_DIR, { recursive: true })
+    const tmp = `${FILE}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+    try {
+      await writeFile(tmp, JSON.stringify({ version: 1, folders: [...folders, resolve(cwd)] } satisfies TrustFile, null, 2) + '\n')
+      await rename(tmp, FILE)
+    } catch (e) {
+      await rm(tmp, { force: true }).catch(() => {})
+      throw e
+    }
+  })
 }
 
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`

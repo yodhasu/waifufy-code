@@ -214,6 +214,63 @@ export type CasualSettings = {
   boundaries: string
 }
 
+export const HARNESS_ENGINES = ['claude', 'waifufy'] as const
+export type HarnessEngine = (typeof HARNESS_ENGINES)[number]
+
+export const PROVIDER_KINDS = ['openai-responses', 'openai-chat', 'anthropic', 'gemini'] as const
+export type ProviderKind = (typeof PROVIDER_KINDS)[number]
+export type ProviderAuthMode = 'api-key' | 'chatgpt-oauth'
+
+export type HarnessProfile = {
+  id: string
+  label: string
+  kind: ProviderKind
+  baseUrl: string
+  model: string
+  authMode?: ProviderAuthMode
+  reasoningEffort?: string
+  webSearch?: boolean
+  fastMode?: boolean
+}
+
+export type HarnessRoleTarget = {
+  provider: ProviderKind
+  baseUrl: string
+  model: string
+  reasoningEffort: string
+  authMode?: ProviderAuthMode
+  webSearch?: boolean
+  fastMode?: boolean
+  profileId?: string
+}
+
+export type HarnessCasualConfig = {
+  provider: ProviderKind
+  baseUrl: string
+  model: string
+  reasoningEffort: string
+  profileId?: string
+  appraisalMode: 'async' | 'inline'
+  optInBash: boolean
+  optInMcpServers: string[]
+}
+
+export type HarnessUtilityTarget = {
+  enabled: boolean
+  provider: ProviderKind
+  baseUrl: string
+  model: string
+  profileId?: string
+}
+
+export type HarnessSettings = {
+  engine: HarnessEngine
+  work: HarnessRoleTarget
+  casual: HarnessCasualConfig
+  utility: HarnessUtilityTarget
+  profiles: HarnessProfile[]
+}
+
 export type Settings = {
   version: 1
   onboarded: boolean
@@ -226,6 +283,7 @@ export type Settings = {
   voice: VoiceSettings
   slack: SlackSettings
   casual: CasualSettings
+  harness: HarnessSettings
   /** Id of the active waifu card (link/src/cards.ts). The waifu, presets, model and voice fields above are its live copy. */
   card: string
   /** Last folder a session was started in. */
@@ -348,14 +406,68 @@ export type Question = {
 /** `aliases`: other names that run it, as the CLI resolves them (`/cost` and `/stats` run `/usage`). */
 export type Command = { name: string; description: string; argumentHint: string; builtin: boolean; aliases?: string[] }
 /** `supportsAuto`: the model offers auto mode, so Shift+Tab includes it (R13). */
-export type ModelChoice = { value: string; displayName: string; description: string; resolved?: string; supportsAuto?: boolean }
+export type ModelChoice = {
+  value: string
+  displayName: string
+  description: string
+  resolved?: string
+  resolvedModel?: string
+  supportsAuto?: boolean
+  supportsEffort?: boolean
+  supportedEffortLevels?: ('low' | 'medium' | 'high' | 'xhigh' | 'max')[]
+  supportsFastMode?: boolean
+}
 
 /** An @-mention hit: a file or folder, or (`agent`) a subagent the CLI mentions as `@agent-<name>`. */
 export type FileHit = { path: string; isDir: boolean; agent?: { name: string; description: string } }
 
 export type Diff = { path: string; before: string; after: string }
 
-export type Auth = { loggedIn: boolean; email?: string; subscription?: string; method?: string; error?: string }
+export type ProviderAuthStatus = { provider: string; hasKey: boolean; keyHint?: string }
+export type ChatGptOAuthStatus = { loggedIn: boolean; pending?: boolean; email?: string; accountId?: string; expiresAt?: number; error?: string }
+
+export type Auth = {
+  loggedIn: boolean
+  email?: string
+  subscription?: string
+  method?: string
+  error?: string
+  engine?: HarnessEngine
+  providers?: Record<string, ProviderAuthStatus>
+  chatgptOAuth?: ChatGptOAuthStatus
+}
+
+// ---------------------------------------------------------------- dreaming & overlays
+
+export type DreamStatus = 'pending' | 'approved' | 'applied' | 'rejected'
+export type DreamCategory = 'prompt' | 'recipe' | 'skill' | 'rule'
+export type DreamTraceRef = { sessionId: string; turnId: string; toolName?: string }
+export type DreamPatch = { targetPath: string; op: 'upsert' | 'append' | 'delete'; content?: string }
+export type DreamArtifact = {
+  id: string
+  createdAt: number
+  status: DreamStatus
+  traceRefs: DreamTraceRef[]
+  category: DreamCategory
+  summary: string
+  rootCause: string
+  evidence: string
+  patch: DreamPatch
+  appliedAt?: number
+  backupId?: string
+  error?: string
+}
+export type OverlayBackup = { id: string; createdAt: number; dreamIds: string[]; note?: string }
+export type DreamState = {
+  pending: DreamArtifact[]
+  approved: DreamArtifact[]
+  applied: DreamArtifact[]
+  rejected: DreamArtifact[]
+  backups: OverlayBackup[]
+  running: boolean
+  lastRunAt?: number
+  lastError?: string
+}
 
 export type Image = { mediaType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'; data: string }
 
@@ -587,6 +699,16 @@ export type ClientMsg =
   | { t: 'mod-install'; path: string; replace?: boolean }
   /** Removes an installed mod, its data folder too with `deleteData`. Answered by `mod-remove`. */
   | { t: 'mod-remove'; id: string; deleteData?: boolean }
+  /** Stores a provider API key in DATA_DIR/auth/ (mode 0600); empty string deletes it. */
+  | { t: 'provider_key_set'; provider: string; key: string }
+  | { t: 'oauth_chatgpt_start' }
+  | { t: 'oauth_chatgpt_cancel' }
+  | { t: 'oauth_chatgpt_logout' }
+  | { t: 'dreams_list' }
+  | { t: 'dream_approve'; id: string }
+  | { t: 'dream_reject'; id: string }
+  | { t: 'dreams_run'; mode?: 'sleep' | 'dreaming' | 'cycle' }
+  | { t: 'overlays_rollback'; backupId?: string }
 
 /**
  * The running session's SDK controls the app may call directly: `Query` methods, by name. They back the in-app
@@ -734,6 +856,10 @@ export type ServerMsg =
   | { t: 'mod-event'; id: string; type: string; payload: unknown }
   | { t: 'mod-install'; ok: boolean; id?: string; reason?: string; needsReplace?: boolean }
   | { t: 'mod-remove'; id: string; ok: boolean; reason?: string }
+  | { t: 'provider_key_saved'; provider: string; has: boolean; error?: string }
+  | { t: 'dreams_state'; state: DreamState }
+  | { t: 'dreams_cycle_done'; ok: boolean; applied: number; created: number; error?: string; state: DreamState }
+  | { t: 'overlays_rolled_back'; ok: boolean; backupId?: string; error?: string; state: DreamState }
 
 /** One input of an MCP elicitation form, from a property of its requested JSON schema. */
 export type ElicitField = {

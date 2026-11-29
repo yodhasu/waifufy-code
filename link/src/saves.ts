@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -5,6 +6,14 @@ import { join } from 'node:path'
 import { getSessionInfo, getSessionMessages, listSessions, renameSession, type SDKSessionInfo, type SessionMessage } from '@anthropic-ai/claude-agent-sdk'
 import { AFFECTION_TAGS, CONTEXT_TAG, OFFER_TAGS, clampPoints, levelOf, levelStart } from './affection.ts'
 import { parseCasual } from './casual/block.ts'
+import {
+  getTranscriptInfo,
+  hasTranscript,
+  importClaudeTranscript,
+  readTranscript,
+  toHistoryEntries,
+  updateTranscriptMeta,
+} from './harness/store/transcript.ts'
 import { EMOTIONS, type HistoryEntry, type Save } from './protocol.ts'
 import { DATA_DIR, loadSettings } from './settings.ts'
 import { clip, describeTool, toolLabel, toolOutput } from './tools.ts'
@@ -107,11 +116,18 @@ async function loadRegistry(): Promise<Registry> {
   return migrated
 }
 
+const tmpOf = (path: string) => `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+
 async function writeRegistry(r: Registry) {
   await mkdir(DATA_DIR, { recursive: true })
-  const tmp = `${REGISTRY}.${process.pid}.tmp`
-  await writeFile(tmp, JSON.stringify(r, null, 2) + '\n')
-  await rename(tmp, REGISTRY)
+  const tmp = tmpOf(REGISTRY)
+  try {
+    await writeFile(tmp, JSON.stringify(r, null, 2) + '\n')
+    await rename(tmp, REGISTRY)
+  } catch (e) {
+    await rm(tmp, { force: true }).catch(() => {})
+    throw e
+  }
 }
 
 function getRegistry() {
@@ -174,6 +190,21 @@ type Lookup = { info?: SDKSessionInfo; failed: boolean }
 /** The transcript's metadata. `failed` (the SDK threw) is kept apart from "no transcript", so an error never prunes a save. */
 async function lookup(e: Entry): Promise<Lookup> {
   try {
+    const local = await getTranscriptInfo(e.id)
+    if (local) {
+      return {
+        info: {
+          sessionId: e.id,
+          summary: local.title ?? '',
+          cwd: local.cwd || e.cwd,
+          ...(local.title ? { customTitle: local.title } : {}),
+          ...(local.gitBranch ? { gitBranch: local.gitBranch } : {}),
+          createdAt: local.createdAt,
+          lastModified: local.lastModified,
+        },
+        failed: false,
+      }
+    }
     // Without `dir` the SDK looks in every project folder, so a worktree or a differently spelled path still matches.
     const info = (await getSessionInfo(e.id, { dir: e.cwd })) ?? (await getSessionInfo(e.id))
     if (!info && MOCK) return { info: { sessionId: e.id, summary: e.title || e.lastLine || MOCK_TITLE, lastModified: e.updatedAt }, failed: false }
@@ -221,7 +252,7 @@ export async function listSaves(): Promise<Save[]> {
   ])
   const stale = new Set(found.filter((f) => !f.info && !f.failed && !MOCK && Date.now() - f.e.createdAt > PRUNE_AFTER_MS).map((f) => f.e.id))
   if (stale.size) {
-    void mutate((r) => {
+    await mutate((r) => {
       r.saves = r.saves.filter((s) => !stale.has(s.id))
     }).catch((err) => console.warn(`[saves] prune: ${errorText(err)}`))
   }
@@ -256,7 +287,8 @@ export async function renameSave(id: string, title: string) {
   await queue
   // A terminal session isn't registered yet; renaming adopts it, so the title override has somewhere to live.
   const known = (await getRegistry()).saves.find((s) => s.id === id)
-  const cwd = known?.cwd ?? (await getSessionInfo(id).catch(() => undefined))?.cwd
+  const local = known?.cwd ? undefined : await getTranscriptInfo(id).catch(() => undefined)
+  const cwd = known?.cwd ?? local?.cwd ?? (await getSessionInfo(id).catch(() => undefined))?.cwd
   if (!cwd) throw new Error('That save no longer exists.')
   await mutate((r) => {
     let e = r.saves.find((s) => s.id === id)
@@ -266,20 +298,23 @@ export async function renameSave(id: string, title: string) {
     }
     e.title = clean || undefined
   })
-  // Also write it into the transcript, so `claude --resume` in a terminal shows the same title.
-  if (clean && !MOCK) {
+  if (clean && hasTranscript(id)) {
+    await updateTranscriptMeta(id, { title: clean }).catch((e) => console.warn(`[saves] updateTranscriptMeta ${id}: ${errorText(e)}`))
+  }
+  // Also write it into the Claude transcript if present, so `claude --resume` in a terminal shows the same title.
+  if (clean && !MOCK && !hasTranscript(id)) {
     await renameSession(id, clean, { dir: cwd }).catch((e) => console.warn(`[saves] renameSession ${id}: ${errorText(e)}`))
   }
 }
 
 /** Removes the save from the app's list and its thumbnail. The transcript stays on disk (R8). */
 export async function deleteSave(id: string) {
-  await mutate((r) => {
+  await mutate(async (r) => {
     r.saves = r.saves.filter((s) => s.id !== id)
     // Hidden until resumed on purpose, so neither a terminal listing nor the running session's next save_meta brings it back.
     if (!r.hidden.includes(id)) r.hidden.push(id)
+    await rm(join(THUMBS_DIR, `${id}.jpg`), { force: true })
   })
-  await rm(join(THUMBS_DIR, `${id}.jpg`), { force: true })
 }
 
 export type MetaPatch = Partial<Pick<Save, 'playMs' | 'turns' | 'affection' | 'affectionPts' | 'costume' | 'card' | 'lastLine'>>
@@ -307,8 +342,14 @@ export async function saveMeta(id: string, patch: MetaPatch, thumb?: string, cwd
     if (jpeg) {
       await mkdir(THUMBS_DIR, { recursive: true })
       const file = join(THUMBS_DIR, `${id}.jpg`)
-      await writeFile(`${file}.tmp`, jpeg)
-      await rename(`${file}.tmp`, file)
+      const tmp = tmpOf(file)
+      try {
+        await writeFile(tmp, jpeg)
+        await rename(tmp, file)
+      } catch (err) {
+        await rm(tmp, { force: true }).catch(() => {})
+        throw err
+      }
     }
     const playMs = count(patch.playMs)
     const turns = count(patch.turns)
@@ -480,7 +521,15 @@ export function loadContext(id: string, cwd: string, upTo?: string): Promise<His
   return readConversation(id, cwd, upTo, true)
 }
 
+export function ensureWaifufyTranscript(id: string, cwd: string): Promise<boolean> {
+  return importClaudeTranscript(id, cwd)
+}
+
 async function readConversation(id: string, cwd: string, upTo: string | undefined, context: boolean, limit = HISTORY_LIMIT): Promise<HistoryEntry[]> {
+  if (hasTranscript(id)) {
+    const { active } = await readTranscript(id, { upTo })
+    return toHistoryEntries(active, cwd, { contextOnly: context, upTo, limit })
+  }
   const full: SessionMessage[] = await getSessionMessages(id, { dir: cwd }).catch((e) => {
     console.warn(`[saves] getSessionMessages ${id}: ${errorText(e)}`)
     return []
