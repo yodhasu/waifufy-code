@@ -31,9 +31,10 @@ const EPOCH_MS_THRESHOLD = 1e12
 
 const TOOL_ICONS: Record<string, IconName> = {
   Read: 'read', Write: 'edit', Edit: 'edit', MultiEdit: 'edit', NotebookEdit: 'edit', Bash: 'shell', PowerShell: 'shell',
-  Grep: 'search', Glob: 'search', WebFetch: 'web', WebSearch: 'web', Skill: 'skill', Agent: 'agent', Task: 'agent',
+  Grep: 'search', Glob: 'search', WebFetch: 'web', WebSearch: 'web', Skill: 'skill', load_skill: 'skill', Agent: 'agent', Task: 'agent',
   TodoWrite: 'todo', TaskCreate: 'todo', TaskUpdate: 'todo', TaskList: 'todo', TaskGet: 'todo',
   AskUserQuestion: 'ask', ExitPlanMode: 'plan', EnterPlanMode: 'plan',
+  mcp_discover: 'plug', mcp_run: 'plug', Self: 'tool', remember: 'read', recall: 'search', search_history: 'search',
 }
 export const toolIcon = (name: string) => ICONS[TOOL_ICONS[name] ?? (name.startsWith('mcp__') ? 'plug' : 'tool')]
 const FILE_TOOLS = new Set(['Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
@@ -241,11 +242,12 @@ export function createPanels(
   function limit(id: string, l?: Limit) {
     const row = q(left, `.stat.${id}`)
     if (id === 'opus') row.hidden = !l
+    const pct = l ? Math.min(100, Math.max(0, l.pct)) : 0
     const resets = l?.resetsAt ? resetsIn(l.resetsAt < EPOCH_MS_THRESHOLD ? l.resetsAt * 1000 : l.resetsAt) : ''
-    stat(id).textContent = l ? `${Math.round(l.pct)}%${resets ? ` · ${resets.replace(/^resets in /, '')}` : ''}` : '—'
+    stat(id).textContent = l ? `${Math.round(pct)}%${resets ? ` · ${resets.replace(/^resets in /, '')}` : ''}` : '—'
     const bar = q(row, '.bar > i')
-    bar.style.width = `${Math.min(100, Math.max(0, l?.pct ?? 0))}%`
-    const level = l?.status === 'rejected' ? 'bad' : l?.status === 'allowed_warning' || (l?.pct ?? 0) >= LIMIT_WARN_PCT ? 'warn' : ''
+    bar.style.width = `${pct}%`
+    const level = l?.status === 'rejected' ? 'bad' : l?.status === 'allowed_warning' || pct >= LIMIT_WARN_PCT ? 'warn' : ''
     row.dataset.level = level
     stat(id).dataset.status = l?.status ?? ''
     row.title = l?.status === 'rejected' ? `Limit reached${resets ? ` · ${resets}` : ''}` : resets

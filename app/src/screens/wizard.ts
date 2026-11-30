@@ -222,12 +222,17 @@ export function wizardScreen(): Screen {
   }
 
   function loginHtml() {
-    const name = esc(waifuName(s()))
-    const state = !auth || checkingAuth ? 'wait' : auth.loggedIn ? 'ok' : 'bad'
+    const cur = s()
+    const name = esc(waifuName(cur))
+    const usingWaifufy = cur.harness?.engine === 'waifufy'
+    const state = usingWaifufy ? 'ok' : !auth || checkingAuth ? 'wait' : auth.loggedIn ? 'ok' : 'bad'
     const icon = { wait: '…', ok: '✓', bad: '✗' }[state]
-    const title = { wait: 'Checking your login…', ok: 'Signed in to Claude', bad: 'Not signed in' }[state]
-    const sub =
-      state === 'ok'
+    const title = usingWaifufy
+      ? 'Waifufy Harness ready'
+      : { wait: 'Checking your login…', ok: 'Signed in to Claude', bad: 'Not signed in' }[state]
+    const sub = usingWaifufy
+      ? `${cur.harness.work.provider} (${cur.harness.work.model}) · Configure keys or switch engines anytime in Settings → Harness.`
+      : state === 'ok'
         ? [auth?.email, auth?.subscription, auth?.method].filter(Boolean).join(' · ')
         : state === 'bad'
           ? loginOpened
@@ -241,9 +246,9 @@ export function wizardScreen(): Screen {
       </div>
       <div class="wz-row">
         ${state === 'ok' ? '' : '<button class="btn primary" data-act="login" data-test="wizard-login">Log in</button>'}
-        <button class="btn" data-act="check" data-test="wizard-auth-check" ${checkingAuth ? 'disabled' : ''}>Check again</button>
+        ${usingWaifufy ? '' : `<button class="btn" data-act="check" data-test="wizard-auth-check" ${checkingAuth ? 'disabled' : ''}>Check again</button>`}
       </div>
-      ${state === 'bad' ? `<p class="wz-warn">Without a login ${name} can't reach Claude. You can continue anyway and log in later from the title screen.</p>` : ''}`
+      ${state === 'bad' ? `<p class="wz-warn">Without a login ${name} can't reach Claude. You can continue anyway or switch to Waifufy Harness in Settings → Harness.</p>` : ''}`
   }
 
   function themeHtml() {
@@ -264,13 +269,13 @@ export function wizardScreen(): Screen {
       body.innerHTML = `
         <div class="wz-welcome">
           <h2 class="title-text">Welcome to Waifufy Code</h2>
-          <p>Claude Code, as a visual novel. Every habit you already have still works:</p>
+          <p>Your coding &amp; companion agent, as a visual novel. Every habit you already have still works:</p>
           <ul class="wz-keys">
             <li><kbd>Enter</kbd> send · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line · <kbd>↑</kbd> history</li>
             <li><kbd>/</kbd> commands · <kbd>@</kbd> files · <kbd>!</kbd> shell</li>
             <li><kbd>Esc</kbd> interrupt · <kbd>Shift</kbd>+<kbd>Tab</kbd> permission mode</li>
           </ul>
-          <p class="wz-note">Four quick steps: who you are, where the costumes live, your Claude login, and day or night.</p>
+          <p class="wz-note">Five quick steps: who you are, where the costumes live, your engine &amp; login, day or night, and ready to go.</p>
         </div>`
     } else if (id === 'profile') {
       body.innerHTML = profileHtml()

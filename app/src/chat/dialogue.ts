@@ -537,7 +537,7 @@ export function createDialogue(
     <div class="dlg-text" data-test="dialogue-text"></div>
     <div class="dlg-ja" data-test="dialogue-ja" lang="ja" hidden></div>
     <div class="dlg-foot">
-      <button class="dlg-hint" type="button" title="Open the LOG (Ctrl+L)">(full text in LOG)</button>
+      <button class="dlg-hint" type="button" title="Open the LOG (Ctrl+O)">(full text in LOG)</button>
       <div class="dlg-actions"></div>
     </div>
     <div class="advance" data-test="dialogue-advance">▼<span></span></div>`

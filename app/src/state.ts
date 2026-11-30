@@ -11,18 +11,31 @@ export function createStore(link: Link, initial: Settings): Store {
   const subs = new Set<(s: Settings) => void>()
   let timer: number | undefined
 
+  function mergeLocal(serverObj: unknown, localObj: unknown, baseObj: unknown): unknown {
+    if (
+      serverObj && localObj && baseObj &&
+      typeof serverObj === 'object' && typeof localObj === 'object' && typeof baseObj === 'object' &&
+      !Array.isArray(serverObj) && !Array.isArray(localObj) && !Array.isArray(baseObj)
+    ) {
+      const out: Record<string, unknown> = { ...(serverObj as Record<string, unknown>) }
+      const loc = localObj as Record<string, unknown>
+      const bas = baseObj as Record<string, unknown>
+      for (const k of Object.keys(loc)) {
+        if (JSON.stringify(loc[k]) !== JSON.stringify(bas[k])) {
+          out[k] = mergeLocal(out[k], loc[k], bas[k])
+        }
+      }
+      return out
+    }
+    return localObj
+  }
+
   // The link pushes settings it changed itself (lastDir on New Game, a researched preset). A local edit still
-  // waiting for its save wins section by section; everything else follows the link.
+  // waiting for its save wins field by field; everything else follows the link.
   link.on((m) => {
     if (m.t !== 'settings') return
     if (timer === undefined) settings = m.settings
-    else {
-      const merged: Record<string, unknown> = { ...m.settings }
-      const local = settings as Record<string, unknown>
-      const base = synced as Record<string, unknown>
-      for (const k of Object.keys(local)) if (JSON.stringify(local[k]) !== JSON.stringify(base[k])) merged[k] = local[k]
-      settings = merged as Settings
-    }
+    else settings = mergeLocal(m.settings, settings, synced) as Settings
     synced = m.settings
     for (const fn of subs) fn(settings)
   })
