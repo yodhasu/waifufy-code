@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk'
 import { AFFECTION_TAGS, type Mood as Closeness } from '../affection.ts'
+import { FeelParser } from '../casual/engine.ts'
 import { HeartBox, characterSlug } from '../casual/modes.ts'
 import { contextNote } from '../casual/prompt.ts'
 import { Initiative } from '../casual/initiative.ts'
@@ -417,6 +418,7 @@ export class WaifufySession implements SessionApi {
           if (offer === 'casual?' && this.mode === 'work') this.emit({ t: 'offer_mode', mode: 'casual' })
         },
       )
+      const feelParser = this.mode === 'casual' ? new FeelParser((d) => tagParser.feed(d)) : undefined
 
       const toolCtx: ToolContext = {
         sessionId: this.sid,
@@ -503,11 +505,12 @@ export class WaifufySession implements SessionApi {
         toolCtx,
         signal: ac.signal,
         lastTurnAt: this.lastTurnAt,
-        onTextDelta: (d) => tagParser.feed(d),
+        onTextDelta: (d) => (feelParser ? feelParser.feed(d) : tagParser.feed(d)),
         onEmit: (e) => this.emit(e),
         onConsumeSteer: () => this.steerQueue.shift(),
       })
 
+      feelParser?.flush()
       tagParser.flush()
       this.messages = res.messages
       this.totalUsage.inputTokens += res.usage.inputTokens
