@@ -938,7 +938,7 @@ function harnessPane() {
         ) +
         row(
           'Sign in with ChatGPT',
-          `<div class="set-path"><button class="btn" type="button" data-act="oauth-chatgpt-start" data-test="oauth-chatgpt-start">Sign in with ChatGPT</button>
+          `<div class="set-path"><button class="btn" type="button" data-act="oauth-chatgpt-start" data-test="oauth-chatgpt-signin">Sign in with ChatGPT</button>
           <button class="btn" type="button" data-act="oauth-chatgpt-logout" data-test="oauth-chatgpt-logout">Sign out</button></div>`,
           'Official loopback PKCE OAuth',
         ),
