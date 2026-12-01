@@ -304,3 +304,12 @@
 #stage[data-layout='compact'] .set-foot { left: 18px; right: 18px; width: auto; }
 #stage[data-layout='compact'] .set-preview { display: none; }
 #stage[data-layout='compact'] .set-cols { grid-template-columns: 1fr; }
+
+/* v0.9.1: grouped sidebar headers + cleaner pill/swatch wrapping */
+.set-nav-group { padding: 8px 10px 2px; font-size: 10px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; color: var(--text-faint); flex: none; }
+.set-nav-group:first-child { padding-top: 2px; }
+.set-nav button { padding: 7px 12px; font-size: 14.5px; }
+.set-seg.row { gap: 5px; }
+.set-seg.row button { padding: 5px 11px; white-space: nowrap; }
+.set-seg.swatch { gap: 6px; }
+.set-seg.swatch button { width: 25px; height: 25px; }

@@ -21,3 +21,7 @@
 .mod-perms p, .mod-perms ul { margin: 0; }
 .mod-perms ul { padding-left: 18px; }
 .mod-page .mod-panel { margin-top: 2px; }
+
+/* v0.9.1: prevent long mod permission pills from splitting mid-word */
+.mod-has { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; opacity: .82; }
+.mod-has code { white-space: nowrap; margin-right: 0; }

@@ -23,20 +23,19 @@ import './settings.css'
 // ---------------------------------------------------------------- data
 
 const TABS = [
-  { id: 'cards', label: 'Cards', icon: '❖', blurb: 'Waifu cards: each one is a whole character, with her persona, model, voice and love meter. Swap between sessions.' },
-  { id: 'you', label: 'You', icon: '♡', blurb: 'Who you are to her: your name, how she addresses you, your nameplate.' },
-  { id: 'waifu', label: 'Waifu', icon: '✿', blurb: 'Her name, personality and way of speaking.' },
-  { id: 'roleplay', label: 'Roleplay', icon: '✦', blurb: 'Research any character and turn them into a persona preset.' },
-  { id: 'appearance', label: 'Appearance', icon: '❀', blurb: 'Theme, colors, the dialogue box, the scene and her costume.' },
-  { id: 'motion', label: 'Text & Motion', icon: '♪', blurb: 'How fast she talks and how alive she feels.' },
-  { id: 'claude', label: 'Claude', icon: '⚙', blurb: 'Defaults for new sessions, passed straight to Claude Code.' },
-  { id: 'harness', label: 'Harness', icon: '◈', blurb: 'Unified Waifufy Harness: engine selection, Work & Casual providers, ChatGPT OAuth, and Dreaming & Sleep self-learn.' },
-  { id: 'casual', label: 'Casual', icon: '♡', blurb: 'Casual mode: her own chat harness, its model, her memory and how she learns.' },
-  { id: 'voice', label: 'Voice', icon: '♫', blurb: 'Her spoken voice through Fish Audio, in sync with the text and her lips.' },
-  { id: 'slack', label: 'Slack', icon: '✉', blurb: 'Your unread Slack messages in the chat, and Slack tools for her.' },
-  { id: 'phone', label: 'Phone', icon: '☏', blurb: 'Chat with her from your Android phone while Claude Code keeps working here.' },
-  { id: 'mods', label: 'Mods', icon: '⚡', blurb: 'Optional extras for the chat screen. Each mod is a folder with its own sandbox; off until you switch it on.' },
-  { id: 'about', label: 'About', icon: '❦', blurb: 'Version, your data, and credits.' },
+  { id: 'cards', group: 'Companion', label: 'Cards', icon: '❖', blurb: 'Waifu cards: each one is a whole character, with her persona, model, voice and love meter. Swap between sessions.' },
+  { id: 'you', group: 'Companion', label: 'You', icon: '♡', blurb: 'Who you are to her: your name, how she addresses you, your nameplate.' },
+  { id: 'waifu', group: 'Companion', label: 'Waifu', icon: '✿', blurb: 'Her name, personality and way of speaking.' },
+  { id: 'roleplay', group: 'Companion', label: 'Roleplay', icon: '✦', blurb: 'Research any character and turn them into a persona preset.' },
+  { id: 'appearance', group: 'Companion', label: 'Appearance', icon: '❀', blurb: 'Theme, colors, the dialogue box, the scene and her costume.' },
+  { id: 'voice', group: 'Companion', label: 'Voice', icon: '♫', blurb: 'Her spoken voice through Fish Audio, in sync with the text and her lips.' },
+  { id: 'motion', group: 'Companion', label: 'Text & Motion', icon: '♪', blurb: 'How fast she talks and how alive she feels.' },
+  { id: 'harness', group: 'AI & Engine', label: 'Engine & Models', icon: '◈', blurb: 'Active engine, Work & Casual providers, API keys, session defaults, and Dreaming & Sleep self-learn.' },
+  { id: 'casual', group: 'AI & Engine', label: 'Casual', icon: '♡', blurb: 'Casual mode behavior: memory, mood, initiative, and how she learns.' },
+  { id: 'slack', group: 'Connect', label: 'Slack', icon: '✉', blurb: 'Your unread Slack messages in the chat, and Slack tools for her.' },
+  { id: 'phone', group: 'Connect', label: 'Phone', icon: '☏', blurb: 'Chat with her from your Android phone while Waifufy Code keeps working here.' },
+  { id: 'mods', group: 'Connect', label: 'Mods', icon: '⚡', blurb: 'Optional extras for the chat screen. Each mod is a folder with its own sandbox; off until you switch it on.' },
+  { id: 'about', group: 'App', label: 'About', icon: '❦', blurb: 'Version, your data, and credits.' },
 ] as const
 type TabId = (typeof TABS)[number]['id']
 
@@ -101,7 +100,7 @@ const RESET: Partial<Record<TabId, (s: Settings) => void>> = {
   voice: (s) => void (s.voice = structuredClone(DEFAULTS.voice)),
   casual: (s) => void (s.casual = structuredClone(DEFAULTS.casual)),
   motion: (s) => void (s.motion = structuredClone(DEFAULTS.motion)),
-  claude: (s) => void (s.claude = structuredClone(DEFAULTS.claude)),
+  harness: (s) => void (s.claude = structuredClone(DEFAULTS.claude)),
 }
 
 type Opt = { v: string; label: string; hint?: string }
@@ -227,8 +226,7 @@ const TAB_LINES: Record<TabId, [string, Emotion]> = {
   roleplay: ['Shall I study someone new? Just tell me who, {you}.', 'think'],
   appearance: ['How do I look, {you}?', 'shy'],
   motion: ['Is this pace comfortable, {you}? I can speak faster… or slower, just for you.', 'smile'],
-  claude: ['These go straight to Claude Code. I\'ll use them from the next session.', 'nod'],
-  harness: ['Choose my engine, providers, and self-learn dreams here, {you}.', 'nod'],
+  harness: ['Choose my engine, models, and session defaults here, {you}.', 'nod'],
   casual: ['Just the two of us, talking about anything… I\'d like that, {you}.', 'shy'],
   voice: ['My voice… is still a secret. Soon, {you}!', 'shy'],
   slack: ['I can keep an eye on your messages, {you}. I\'ll only send what you approve.', 'nod'],
@@ -552,7 +550,7 @@ function roleplayPane() {
         </div>
         <div class="set-rp-log" data-test="research-progress"></div>
         <p class="set-rp-error" data-test="research-error"></p>` +
-          note('Research uses Haiku 5.5 with web search and fetch. It\'s cheap and takes about 1–2 minutes; results are saved to your library.'),
+          note('Research runs a fast model with web search and fetch. It\'s cheap and takes about 1–2 minutes; results are saved to your library.'),
       )}
       ${card(
         'Preset library',
@@ -736,24 +734,10 @@ const LEARN_WITH: Opt[] = [
 
 function casualPane() {
   return `<div class="set-cols">
-    ${card(
-      'Who answers',
-      `<p class="set-voice-status" data-casual-status data-test="casual-status"></p>` +
-        seg('casual.provider', CASUAL_PROVIDERS, 'list') +
-        row(
-          'API key',
-          `<div class="set-path"><input class="field" type="password" data-casual-key data-test="set-casual.key" autocomplete="off" spellcheck="false" placeholder="Paste your API key">
-          <button class="btn" type="button" data-act="casual-key-save" data-test="set-casual.key-save">Save</button>
-          <button class="btn" type="button" data-act="casual-key-remove" data-test="set-casual.key-remove">Remove</button></div>`,
-          'Kept by the app, never in settings',
-        ) +
-        row('API address', text('casual.baseUrl', 'placeholder="https://api.openai.com/v1"'), 'Any OpenAI-compatible /chat/completions') +
-        row('Model', text('casual.model', 'placeholder="gpt-6-luna"')) +
-        row('Reasoning effort', text('casual.reasoningEffort', 'placeholder="none"'), 'Sent as reasoning_effort when set') +
-        row('Claude model', text('casual.claudeModel', 'placeholder="sonnet"'), 'When Claude answers') +
-        note('Casual mode is a much smaller harness than Claude Code: her own prompt and short replies, on the same history as work mode. The history stays cached between turns, so a long evening of chatting costs cents, not dollars.'),
-      'wide',
-    )}
+    <div class="set-banner wide">
+      <span>Casual mode's provider, model, and API key are configured in <b>Engine &amp; Models</b>.</span>
+      <button class="btn" type="button" data-act="tab" data-tab="harness">Open Engine &amp; Models →</button>
+    </div>
     ${card(
       'Tools and work',
       row('Toolkit model', text('casual.toolModel', 'placeholder="haiku"'), 'Claude Code with your tools and MCP servers') +
@@ -922,10 +906,11 @@ function harnessPane() {
     { v: 'gemini', label: 'Gemini API' },
   ]
   const providerOpts = providers.map((o) => `<option value="${o.v}">${o.label}</option>`).join('')
+  const models = [...MODEL_ALIASES, { v: CUSTOM_MODEL, label: 'Custom…' }].map((o) => `<option value="${o.v}">${o.label}</option>`).join('')
   return `<div class="set-cols">
     ${card('Active Engine', seg('harness.engine', engines, 'list') + note('Applies on the next new or resumed session. Casual mode always runs on the Waifufy Harness.'), 'wide')}
     ${card(
-      'Work Mode Provider',
+      'Work Mode Provider (Waifufy Harness)',
       row('Provider', `<select class="field" data-bind="harness.work.provider" data-test="set-harness.work.provider">${providerOpts}</select>`) +
         row('Base URL', text('harness.work.baseUrl', 'placeholder="https://api.openai.com/v1"')) +
         row('Model', text('harness.work.model', 'placeholder="gpt-6-luna"')) +
@@ -937,11 +922,12 @@ function harnessPane() {
           <button class="btn" type="button" data-act="harness-key-clear" data-id="work">Clear</button></div>`,
         ) +
         row(
-          'Sign in with ChatGPT',
-          `<div class="set-path"><button class="btn" type="button" data-act="oauth-chatgpt-start" data-test="oauth-chatgpt-signin">Sign in with ChatGPT</button>
+          'ChatGPT OAuth',
+          `<div class="set-actions"><button class="btn" type="button" data-act="oauth-chatgpt-start" data-test="oauth-chatgpt-signin">Sign in with ChatGPT</button>
           <button class="btn" type="button" data-act="oauth-chatgpt-logout" data-test="oauth-chatgpt-logout">Sign out</button></div>`,
           'Official loopback PKCE OAuth',
         ),
+      'wide',
     )}
     ${card(
       'Casual Mode Provider',
@@ -954,10 +940,38 @@ function harnessPane() {
           <button class="btn" type="button" data-act="harness-key-save" data-id="casual">Save</button>
           <button class="btn" type="button" data-act="harness-key-clear" data-id="casual">Clear</button></div>`,
         ),
+      'wide',
+    )}
+    ${card(
+      'Session Defaults',
+      row(
+        'Claude CLI model',
+        `<div class="set-path"><select class="field" data-test="set-claude.model" data-model-select>${models}</select>
+        <input class="field" type="text" data-test="set-claude.model-custom" data-model-custom spellcheck="false" placeholder="Model id, e.g. claude-opus-5-5"></div>`,
+        'Used when Active Engine is Claude Code',
+      ) +
+        row(
+          'New Game opens',
+          `<div class="set-path">${text('claude.defaultDir', 'placeholder="The last folder you used"')}
+          <button class="btn" type="button" data-act="dir-browse" data-test="set-claude.defaultDir-browse">Browse…</button>
+          <button class="btn" type="button" data-act="dir-clear" data-test="set-claude.defaultDir-clear">Clear</button></div>`,
+          'Default folder',
+        ) +
+        `<p class="set-note" data-last-dir></p>`,
+      'wide',
+    )}
+    ${card('Default permission mode', seg('claude.permissionMode', PERMISSION_MODES, 'list') + note('Shift+Tab cycles the mode during a session.'))}
+    ${card(
+      'Setting sources',
+      SETTING_SOURCES.map(
+        (o) => `<label class="set-toggle"><input type="checkbox" data-test="set-claude.settingSources.${o.v}" data-source="${o.v}"><i></i>
+          <span><b>${o.label}</b><small>${o.hint}</small></span></label>`,
+      ).join('') +
+        note('Which configuration scopes sessions load (CLAUDE.md, permissions, hooks, skills and commands). Applies from the next session.'),
     )}
     ${card(
       'Self-Learn: Dreaming & Sleep',
-      `<div class="set-path">
+      `<div class="set-actions">
         <button class="btn" type="button" data-act="dreams-run" data-test="settings-dreams-run">Run Sleep → Dreaming Cycle</button>
         <button class="btn" type="button" data-act="overlays-rollback" data-test="settings-overlays-rollback">Rollback Latest Overlay</button>
       </div>` +
@@ -968,8 +982,8 @@ function harnessPane() {
 }
 
 const PANES: Record<TabId, () => string> = {
-  cards: cardsPane, you: youPane, waifu: waifuPane, roleplay: roleplayPane, appearance: appearancePane, motion: motionPane, claude: claudePane,
-  harness: harnessPane, casual: casualPane, voice: voicePane, slack: slackPane, phone: phonePane, mods: () => MODS_PANE, about: aboutPane,
+  cards: cardsPane, you: youPane, waifu: waifuPane, roleplay: roleplayPane, appearance: appearancePane, voice: voicePane, motion: motionPane,
+  harness: harnessPane, casual: casualPane, slack: slackPane, phone: phonePane, mods: () => MODS_PANE, about: aboutPane,
 }
 
 // ---------------------------------------------------------------- screen
@@ -1388,7 +1402,8 @@ export function settingsScreen(): Screen {
     if ((a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement || a instanceof HTMLSelectElement) && root.contains(a)) a.blur()
   }
 
-  function setTab(id: TabId, greet = true) {
+  function setTab(rawId: TabId | 'claude', greet = true) {
+    const id: TabId = rawId === 'claude' ? 'harness' : rawId
     if (id !== tab) commitFocused()
     tab = id
     if (id === 'appearance') motionState()
@@ -2144,7 +2159,14 @@ export function settingsScreen(): Screen {
           <span>設定 · make her yours</span>
         </header>
         <nav class="set-nav panel">
-          ${TABS.map((t) => `<button type="button" data-test="settings-tab" data-tab="${t.id}" data-act="tab"><i>${t.icon}</i>${t.label}</button>`).join('')}
+          ${(() => {
+            let lastGroup = ''
+            return TABS.map((t) => {
+              const hdr = t.group !== lastGroup ? `<div class="set-nav-group">${t.group}</div>` : ''
+              lastGroup = t.group
+              return `${hdr}<button type="button" data-test="settings-tab" data-tab="${t.id}" data-act="tab"><i>${t.icon}</i>${t.label}</button>`
+            }).join('')
+          })()}
         </nav>
         <main class="set-body panel">
           <div class="set-body-head">
