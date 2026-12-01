@@ -183,3 +183,17 @@
 
 /* A phone's composer is narrow: a long placeholder (a reason it is off) stays on its one line, cut with an ellipsis. */
 #stage[data-device='phone'] .wci-box textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* v0.9.1: hide duplicate permission pill on desktop (already in left rail + quickbar), add Expand composer modal */
+#stage:not([data-orient='portrait']) .wci-perm { display: none; }
+
+.wci-expand { flex: none; align-self: flex-start; margin: 10px 8px 0 0; width: 28px; height: 28px; border-radius: 8px; border: 0;
+  background: none; color: var(--text-faint); font-size: 14px; display: grid; place-items: center; transition: color .15s, background .15s; }
+.wci-expand:hover, .wci-expand:focus-visible { color: var(--heading); background: var(--accent-pale); outline: none; }
+
+.wci-modal { position: fixed; inset: 0; z-index: 80; }
+.wci-modal-box { width: min(920px, 86%); height: min(560px, 76%); padding: 20px 24px; display: flex; flex-direction: column; gap: 12px; }
+.wci-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.wci-modal-head h3 { margin: 0; font-size: 20px; }
+.wci-modal-acts { display: flex; gap: 8px; }
+.wci-modal-ta { flex: 1; min-height: 0; resize: none; font-size: 15px; line-height: 1.55; padding: 14px 16px; }

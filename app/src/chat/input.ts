@@ -109,7 +109,7 @@ const ctrlOnly = (e: KeyboardEvent, letter: string) => e.ctrlKey && !e.shiftKey 
 /** Windows paths: `C:\Work\x`, `c:/work/x/` and `C:\Work\x\` are one folder, so they share one history. */
 const normalizeCwd = (cwd: string) => cwd.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
 
-const MAX_LINES = 6
+const MAX_LINES = 5
 const HISTORY_MAX = 200
 const HISTORY_KEY = 'wc.history:'
 const SEARCH_MAX = 50
@@ -257,11 +257,24 @@ export function createInput(root: HTMLElement, host: InputHost): InputApi {
             <button type="button" class="wci-perm" data-test="input-mode-chip" title="Permission mode (Shift+Tab)" hidden></button>
             <span class="wci-mode">! bash</span>
             <div class="wci-ta"><div class="wci-hl" aria-hidden="true"></div><textarea data-test="chat-input" rows="1" spellcheck="false" autocomplete="off"></textarea></div>
+            <button type="button" class="wci-expand" data-test="chat-expand" title="Expand composer (Ctrl+Shift+E)" aria-label="Expand composer">⤢</button>
           </div>
           <span class="wci-hint"></span>
         </div>
         <button type="button" class="wci-send" data-test="chat-send"></button>
         <div class="wci-drop"></div>
+      </div>
+      <div class="overlay wci-modal" data-test="chat-expand-modal" aria-label="Expanded composer">
+        <div class="panel wci-modal-box">
+          <div class="wci-modal-head">
+            <h3 class="title-text">Composer</h3>
+            <div class="wci-modal-acts">
+              <button type="button" class="btn" data-test="chat-expand-close">Close · Esc</button>
+              <button type="button" class="btn primary" data-test="chat-expand-send">Send · Ctrl+Enter</button>
+            </div>
+          </div>
+          <textarea class="field wci-modal-ta" data-test="chat-expand-ta" spellcheck="false" placeholder="Write a longer prompt, spec, or paste logs…"></textarea>
+        </div>
       </div>
     </div>`
   const q = <T extends HTMLElement>(sel: string) => root.querySelector<T>(sel)!
@@ -288,6 +301,55 @@ export function createInput(root: HTMLElement, host: InputHost): InputApi {
   const pickEl = q<HTMLInputElement>('.wci-pick')
   const hintEl = q('.wci-hint')
   const dropEl = q('.wci-drop')
+  const expandBtn = q<HTMLButtonElement>('.wci-expand')
+  const modalEl = q('.wci-modal')
+  const modalTa = q<HTMLTextAreaElement>('.wci-modal-ta')
+  const modalClose = q<HTMLButtonElement>('[data-test="chat-expand-close"]')
+  const modalSend = q<HTMLButtonElement>('[data-test="chat-expand-send"]')
+
+  function openExpand() {
+    modalTa.value = ta.value
+    modalEl.classList.add('show')
+    modalTa.focus()
+    modalTa.setSelectionRange(modalTa.value.length, modalTa.value.length)
+  }
+  function closeExpand(sync = true) {
+    if (!modalEl.classList.contains('show')) return
+    if (sync) {
+      ta.value = modalTa.value
+      grow()
+      refreshMode()
+    }
+    modalEl.classList.remove('show')
+    ta.focus()
+  }
+  expandBtn.onclick = () => openExpand()
+  modalClose.onclick = () => closeExpand(true)
+  modalEl.addEventListener('click', (e) => {
+    if (e.target === modalEl) closeExpand(true)
+  })
+  modalSend.onclick = () => {
+    closeExpand(true)
+    send('enter')
+  }
+  modalTa.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      closeExpand(true)
+    } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault()
+      e.stopPropagation()
+      closeExpand(true)
+      send('enter')
+    }
+  })
+  ta.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'e') {
+      e.preventDefault()
+      openExpand()
+    }
+  })
 
   const waifu = () => ctx.store.get().waifu.name.trim() || 'her'
 

@@ -1579,10 +1579,12 @@ export function chatScreen(): Screen {
       root.innerHTML = `
         <aside class="panel chat-left"></aside>
         <aside class="panel chat-right"></aside>
-        <div class="chat-status"><div class="ribbon" data-test="ribbon"></div><div class="spinner" data-test="spinner"></div></div>
-        <div class="dialogue" data-test="dialogue"></div>
+        <div class="chat-bottom">
+          <div class="chat-status"><div class="ribbon" data-test="ribbon"></div><div class="spinner" data-test="spinner"></div></div>
+          <div class="dialogue" data-test="dialogue"></div>
+          <div class="chat-input"></div>
+        </div>
         <div class="chatroom" data-test="chatroom"></div>
-        <div class="chat-input"></div>
         <div class="chat-ask"></div>`
       ribbonEl = root.querySelector('.ribbon')!
       spinnerEl = root.querySelector('.spinner')!
@@ -1604,7 +1606,8 @@ export function chatScreen(): Screen {
       qm.innerHTML = QM_ITEMS.map(([id, label, tip]) => id === '|' ? '<span class="qsep" aria-hidden="true"></span>' : id === '-'
         ? '<span class="qgap" aria-hidden="true"></span>'
         : `<button type="button" data-test="qm-${id}" title="${tip}"${label ? '' : ` aria-label="${tip}"`}>${ICONS[QM_ICON[id] ?? 'tool']}${label ? `<span>${label}</span>` : ''}</button>`).join('')
-      root.append(qm)
+      const bottomEl = root.querySelector<HTMLElement>('.chat-bottom')!
+      bottomEl.insertBefore(qm, bottomEl.querySelector('.chat-input')!)
       autoBtn = qm.querySelector('[data-test="qm-auto"]')!
       skipBtn = qm.querySelector<HTMLElement>('[data-test="qm-skip"]')!
       // Low-spec mode: the chat room is what you read; the unseen dialogue shows each line whole and moves on by

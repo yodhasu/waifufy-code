@@ -156,9 +156,14 @@
 .chat .act.err .as { color: var(--bad); }
 .chat .act.stopped .as { color: var(--text-faint); }
 
+/* ---------- Center bottom stack (desktop): status -> dialogue -> quickmenu -> composer (zero overlap) ---------- */
+.chat .chat-bottom { position: absolute; left: 378px; right: 358px; bottom: 20px; z-index: 4;
+  display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+.chat .chat-bottom > * { pointer-events: auto; }
+
 /* ---------- Status: ribbon (current tool) and spinner (thinking · seconds · tokens), above the dialogue ---------- */
-.chat > .chat-status { position: absolute; left: 378px; right: 358px; bottom: 356px; z-index: 4; pointer-events: none;
-  display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.chat .chat-status { position: relative; z-index: 4; pointer-events: none;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 6px; min-height: 0; }
 .chat .ribbon, .chat .spinner { display: none; max-width: 640px; padding: 6px 16px 6px 13px; border-radius: 12px; font-size: 14px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--panel); backdrop-filter: blur(8px);
   border: 1px solid var(--gold-soft); box-shadow: var(--panel-shadow); }
@@ -175,7 +180,7 @@
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ---------- Dialogue box ---------- */
-.chat .dialogue { position: absolute; left: 378px; right: 358px; bottom: 130px; height: 214px; padding: 30px 40px 30px; z-index: 3;
+.chat .dialogue { position: relative; flex: none; height: 214px; padding: 30px 40px 30px; z-index: 3;
   background: linear-gradient(180deg,
     color-mix(in oklab, var(--dialogue-top) calc(var(--dialogue-opacity, .94) * 100%), transparent),
     color-mix(in oklab, var(--dialogue-bottom) calc(var(--dialogue-opacity, .94) * 100%), transparent));
@@ -229,19 +234,21 @@ html[data-focus='1'] .chat .dlg-ja { display: none; }
 @keyframes bob { 50% { transform: translateY(5px); } }
 
 /* The quick bar: the VN engine's own buttons on a row of their own, so they never sit on her last line. */
-.chat .quickmenu { position: absolute; left: 386px; right: 366px; bottom: 90px; height: 32px; z-index: 4; display: flex; align-items: center;
-  gap: 2px; padding: 0 6px; border-radius: 12px; background: color-mix(in oklab, var(--panel) 70%, transparent); backdrop-filter: blur(8px); }
+.chat .quickmenu { position: relative; flex: none; margin: 0 8px; height: 32px; z-index: 4; display: flex; align-items: center;
+  gap: 2px; padding: 0 6px; border-radius: 12px; background: color-mix(in oklab, var(--panel) 78%, transparent); backdrop-filter: blur(8px); }
 .chat .quickmenu button { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 28px; border: 0; background: none;
   font-family: var(--font-title); font-weight: 800; font-size: 12.5px; letter-spacing: .14em; white-space: nowrap;
   color: var(--text-soft); padding: 0 9px; border-radius: 8px; transition: color .15s, background .15s; }
+.chat .quickmenu button:not(:has(span)) { padding: 0 7px; color: var(--text); opacity: .82; }
+.chat .quickmenu button:not(:has(span)):hover { opacity: 1; }
 .chat .quickmenu button .ic { width: 14px; height: 14px; }
 .chat .quickmenu button:hover, .chat .quickmenu button:focus-visible { color: var(--heading); background: var(--accent-pale); }
 .chat .quickmenu button.on { color: var(--text-on-accent); background: var(--fill-strong); }
 .chat .quickmenu .qsep { flex: none; width: 1px; height: 16px; margin: 0 5px; background: var(--gold-soft); }
 .chat .quickmenu .qgap { flex: 1; }
 
-/* The composer's root; input.css styles what is inside. It grows upward over the dialogue's bottom edge. */
-.chat .chat-input { position: absolute; left: 378px; right: 358px; bottom: 24px; z-index: 6; }
+/* The composer's root; input.css styles what is inside. Sits at the bottom of .chat-bottom so it pushes dialogue up cleanly. */
+.chat .chat-input { position: relative; flex: none; z-index: 6; }
 
 /* ---------- Choice menus (asks.ts) ---------- */
 .chat .chat-ask { flex-direction: column; }
@@ -712,13 +719,14 @@ html[data-focus='1'] .chat .chat-status .ribbon { display: none; }
 
 /* ---------- Pocket VN (portrait) ---------- */
 #stage[data-orient='portrait'] .chat {
+  & .chat-bottom { display: contents; }
   & .pbar { display: flex; top: calc(16px / var(--pz)); left: calc(24px / var(--pz)); right: calc(24px / var(--pz)); }
-  & .dialogue { left: 24px; right: 24px; bottom: 192px; height: 400px; padding: 54px 40px 44px; }
-  & > .chat-status { left: 24px; right: 24px; bottom: 620px; }
-  & .quickmenu { left: calc(24px / var(--pz)); right: calc(24px / var(--pz)); bottom: calc(36px / var(--pz)); }
+  & .dialogue { position: absolute; left: 24px; right: 24px; bottom: 192px; height: 400px; padding: 54px 40px 44px; }
+  & .chat-status { position: absolute; left: 24px; right: 24px; bottom: 620px; }
+  & .quickmenu { position: absolute; margin: 0; left: calc(24px / var(--pz)); right: calc(24px / var(--pz)); bottom: calc(36px / var(--pz)); }
 
   /* The composer: only while replying (or with the keyboard up), where the tiles were. */
-  & .chat-input { display: none; left: calc(24px / var(--pz)); right: calc(24px / var(--pz)); bottom: calc(36px / var(--pz)); }
+  & .chat-input { position: absolute; display: none; left: calc(24px / var(--pz)); right: calc(24px / var(--pz)); bottom: calc(36px / var(--pz)); }
   &[data-compose='on'] .chat-input { display: block; }
   &[data-compose='on'] .quickmenu { display: none; }
   /* Narrow: the Work / Casual switch keeps its icon only, and the buttons around the box give it room. */
@@ -739,19 +747,20 @@ html[data-focus='1'] .chat .chat-status .ribbon { display: none; }
 #stage[data-orient='portrait'][data-compact='on'] .chat {
   & .dialogue { bottom: 176px; height: 330px; }
   & .chat-input { bottom: calc(24px / var(--pz)); }
-  & .quickmenu, & > .chat-status, & .pb-meter { display: none; }
+  & .quickmenu, & .chat-status, & .pb-meter { display: none; }
 }
 
 /* ---------- Theater (a phone held sideways) ---------- */
 #stage[data-device='phone'][data-orient='landscape'] .chat {
   --col: 880px;
   --rail: 190px;
+  & .chat-bottom { display: contents; }
   & > .chat-left, & > .chat-right { display: none; }
   & .pbar { display: flex; top: calc(16px / var(--pz)); left: calc(var(--col) / var(--pz)); right: calc((var(--rail) + 16px) / var(--pz)); }
   & .pb-meter { display: none; }
-  & .dialogue { left: var(--col); right: calc(var(--rail) + 16px); top: 190px; bottom: 170px; height: auto; padding: 50px 36px 30px; border-radius: 36px; }
-  & .quickmenu, & > .chat-status { display: none; }
-  & .chat-input { left: calc(var(--col) / var(--pz)); right: calc((var(--rail) + 16px) / var(--pz)); bottom: calc(24px / var(--pz)); }
+  & .dialogue { position: absolute; left: var(--col); right: calc(var(--rail) + 16px); top: 190px; bottom: 170px; height: auto; padding: 50px 36px 30px; border-radius: 36px; }
+  & .quickmenu, & .chat-status { display: none; }
+  & .chat-input { position: absolute; left: calc(var(--col) / var(--pz)); right: calc((var(--rail) + 16px) / var(--pz)); bottom: calc(24px / var(--pz)); }
 
   /* The rail: the same tiles, standing up in a panel at the right edge. */
   & .prail { zoom: var(--pz); display: flex; position: absolute; z-index: 9; top: calc(16px / var(--pz)); bottom: calc(16px / var(--pz));
