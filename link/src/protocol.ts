@@ -374,6 +374,8 @@ export type HistoryEntry =
 export type Limit = { pct: number; resetsAt?: number; status?: 'allowed' | 'allowed_warning' | 'rejected' }
 
 export type Stats = {
+  /** Casual mode's numbers: no cost or plan limits, and a context without a known window. */
+  casual?: boolean
   costUsd: number
   /** Completed turns (results), cumulative across resume. */
   turns: number
@@ -701,6 +703,8 @@ export type ClientMsg =
   | { t: 'mod-remove'; id: string; deleteData?: boolean }
   /** Stores a provider API key in DATA_DIR/auth/ (mode 0600); empty string deletes it. */
   | { t: 'provider_key_set'; provider: string; key: string }
+  /** Settings' Detect models: the provider and URL as shown (they may not be saved yet), the key the role uses. */
+  | { t: 'models_detect'; role: 'work' | 'casual'; provider: ProviderKind; baseUrl: string; authMode?: ProviderAuthMode }
   | { t: 'oauth_chatgpt_start' }
   | { t: 'oauth_chatgpt_cancel' }
   | { t: 'oauth_chatgpt_logout' }
@@ -770,6 +774,8 @@ export type SessionEvent =
   | { t: 'said'; text: string; images?: number; shell?: boolean }
   | { t: 'state'; state: 'idle' | 'running' | 'requires_action' }
   | { t: 'stats'; stats: Stats }
+  /** Casual mode's own numbers (model, tokens, last prompt size), shown while she chats instead of the session's. */
+  | { t: 'casual_stats'; stats: Stats }
   /** Output of a local slash command or a system notice (compaction, retries). */
   | { t: 'notice'; text: string; kind: 'command' | 'compact' | 'retry' | 'info' }
   | { t: 'shell_result'; command: string; output: string; code: number | null }
@@ -857,6 +863,7 @@ export type ServerMsg =
   | { t: 'mod-install'; ok: boolean; id?: string; reason?: string; needsReplace?: boolean }
   | { t: 'mod-remove'; id: string; ok: boolean; reason?: string }
   | { t: 'provider_key_saved'; provider: string; has: boolean; error?: string }
+  | { t: 'models_detected'; role: 'work' | 'casual'; models?: string[]; error?: string }
   | { t: 'dreams_state'; state: DreamState }
   | { t: 'dreams_cycle_done'; ok: boolean; applied: number; created: number; error?: string; state: DreamState }
   | { t: 'overlays_rolled_back'; ok: boolean; backupId?: string; error?: string; state: DreamState }

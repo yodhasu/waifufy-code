@@ -631,9 +631,13 @@ fn quit(app: AppHandle) {
 pub fn run() {
     let mut context = tauri::generate_context!();
     enable_cdp(&mut context);
-    let app = tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // An E2E run (WC_CDP_PORT) drives its own copy, which an installed, running app would otherwise take over.
+    if std::env::var_os("WC_CDP_PORT").is_none() {
         // First, so a second launch hands over to this one before it starts anything of its own.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_window(app)))
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_window(app)));
+    }
+    let app = builder
         .plugin(tauri_plugin_dialog::init())
         .on_window_event(|window, event| {
             // With phone access on, the window's close button only hides it: the link keeps running for the phone.

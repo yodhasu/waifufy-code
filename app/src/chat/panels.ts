@@ -120,6 +120,8 @@ export type Panels = {
   models(list: ModelChoice[]): void
   model(id?: string): void
   mode(mode: PermissionModeName): void
+  /** Casual mode: her chat has no permission modes, so the badge says Casual. */
+  casual(): void
   /** Affection points: full hearts for the level, the next one filled as far as its points go. */
   hearts(points: number, change?: 'up' | 'down'): void
   todos(items: Todo[]): void
@@ -257,7 +259,8 @@ export function createPanels(
     const used = q(left, '.bar.ctx .used')
     const buffer = q(left, '.bar.ctx .buffer')
     if (!c || !c.max) {
-      stat('context').textContent = '—'
+      // A provider that doesn't say its window: the prompt size alone, without a bar.
+      stat('context').textContent = c?.used ? `${fmtK(c.used)} tokens` : '—'
       used.innerHTML = ''
       buffer.style.width = '0'
       return
@@ -346,12 +349,12 @@ export function createPanels(
     },
     stats(s) {
       context(s.context)
-      if (s.context?.max) pill('.pb-ctx', 'CTX', (s.context.used / s.context.max) * 100)
-      if (s.limits.fiveHour) pill('.pb-five', '5H', s.limits.fiveHour.pct)
+      pill('.pb-ctx', 'CTX', s.context?.max ? (s.context.used / s.context.max) * 100 : undefined)
+      pill('.pb-five', '5H', s.limits.fiveHour?.pct)
       limit('five', s.limits.fiveHour)
       limit('week', s.limits.weekly)
       limit('opus', s.limits.weeklyOpus)
-      stat('cost').textContent = `$${s.costUsd.toFixed(2)}`
+      stat('cost').textContent = s.casual ? '—' : `$${s.costUsd.toFixed(2)}`
       stat('turns').textContent = String(s.turns)
       stat('api').textContent = fmtDur(s.apiMs)
       stat('elapsed').parentElement!.title = `API time ${fmtDur(s.apiMs)}`
@@ -378,6 +381,10 @@ export function createPanels(
     mode(mode) {
       modeBtn.dataset.mode = mode
       modeBtn.textContent = `Mode · ${MODE_LABELS[mode] ?? mode}`
+    },
+    casual() {
+      modeBtn.dataset.mode = 'casual'
+      modeBtn.textContent = 'Mode · Casual'
     },
     hearts(points, change) {
       const el = q(left, '.hearts')

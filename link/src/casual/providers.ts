@@ -5,13 +5,16 @@
 import { tmpdir } from 'node:os'
 import { createSdkMcpServer, query, tool, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
-import { anthropicAdapter } from '../harness/providers/anthropic.ts'
-import { geminiAdapter } from '../harness/providers/gemini.ts'
-import { getProviderKey, getProviderKeySync, getValidChatGptToken, migrateLegacyCasualKey, setProviderKey } from '../harness/providers/oauth.ts'
-import { openAiChatAdapter } from '../harness/providers/openai-chat.ts'
-import { openAiResponsesAdapter } from '../harness/providers/openai-responses.ts'
-import { completeProviderTurn, type ProviderAdapter } from '../harness/providers/types.ts'
-import type { CasualSettings, Image, ProviderKind, Settings } from '../protocol.ts'
+import { getAdapter, resolveAuthForTarget, resolveRoleTarget } from '../harness/providers/index.ts'
+import { getProviderKeySync, migrateLegacyCasualKey, setProviderKey } from '../harness/providers/oauth.ts'
+import {
+  completeProviderTurn,
+  streamProviderTurn,
+  type CanonicalContentBlock,
+  type CanonicalMessage,
+  type ProviderToolDef,
+} from '../harness/providers/types.ts'
+import type { CasualSettings, Image, Settings } from '../protocol.ts'
 import { childEnv } from '../shell.ts'
 
 export type ChatMsg = { role: 'user' | 'assistant'; content: string; images?: Image[] }
@@ -426,58 +429,81 @@ export function pickProvider(c: CasualSettings, o: { claudePath?: string; you: s
   return openaiProvider(c, key)
 }
 
-function adapterForKind(kind: ProviderKind): ProviderAdapter {
-  switch (kind) {
-    case 'openai-responses':
-      return openAiResponsesAdapter
-    case 'openai-chat':
-      return openAiChatAdapter
-    case 'anthropic':
-      return anthropicAdapter
-    case 'gemini':
-      return geminiAdapter
-  }
-}
-
-/** Her own harness's casual (or utility) model, used when Settings pick the waifufy engine. */
-export function harnessProvider(s: Settings): Provider {
-  const target = s.harness.utility.enabled ? s.harness.utility : s.harness.casual
-  const adapter = adapterForKind(target.provider)
-  const buildAuth = async () => {
-    const apiKey = (await getProviderKey(target.provider)) || (await getProviderKey('casual')) || undefined
-    const oauthToken =
-      !apiKey && target.provider === 'openai-responses' ? await getValidChatGptToken() : undefined
-    return { apiKey, oauthToken }
-  }
+/** Her own harness's model for a role (Settings → Engine & Models): `casual` answers her chat, `utility` judges. */
+export function harnessProvider(s: Settings, role: 'casual' | 'utility' = 'casual'): Provider {
+  const target = resolveRoleTarget(s, role)
+  const adapter = getAdapter(target.provider)
+  const buildAuth = () => resolveAuthForTarget(target)
   return {
     label: target.model,
     async chat(req) {
-      const { apiKey, oauthToken } = await buildAuth()
-      const res = await completeProviderTurn(
-        adapter,
-        {
-          model: target.model,
-          baseUrl: target.baseUrl,
-          apiKey,
-          oauthToken,
-          system: { staticPrefix: req.system, dynamicSuffix: '', full: req.system },
-          messages: req.messages.map((m) => ({
-            role: m.role,
-            content: [
-              ...(m.images ?? []).map((i) => ({ type: 'image' as const, mediaType: i.mediaType, data: i.data })),
-              { type: 'text' as const, text: m.content },
-            ],
-          })),
-          maxOutputTokens: req.maxTokens,
-        },
-        req.signal,
-      )
-      if (res.text) req.onText(res.text)
-      return {
-        input: res.usage.inputTokens,
-        cached: res.usage.cacheReadTokens,
-        output: res.usage.outputTokens,
-        calls: 1,
+      const auth = await buildAuth()
+      const usage: Usage = { input: 0, cached: 0, output: 0, calls: 0 }
+      const tools: ProviderToolDef[] | undefined = req.tools?.length
+        ? req.tools.map((t) => ({
+            name: t.name,
+            description: t.description,
+            inputSchema: { type: 'object', properties: Object.fromEntries(Object.entries(t.params).map(([k, d]) => [k, { type: 'string', description: d }])), required: Object.keys(t.params) },
+          }))
+        : undefined
+      const messages: CanonicalMessage[] = req.messages.map((m) => ({
+        role: m.role,
+        content: [
+          ...(m.images ?? []).map((i) => ({ type: 'image' as const, mediaType: i.mediaType, data: i.data })),
+          { type: 'text' as const, text: m.content },
+        ],
+      }))
+      for (let round = 0; ; round++) {
+        const offerTools = tools && round < MAX_TOOL_ROUNDS
+        const calls: { id: string; name: string; input: Record<string, unknown> }[] = []
+        let text = ''
+        const turn = streamProviderTurn(
+          adapter,
+          {
+            model: target.model,
+            baseUrl: target.baseUrl,
+            ...auth,
+            system: { staticPrefix: req.system, dynamicSuffix: '', full: req.system },
+            messages,
+            maxOutputTokens: req.maxTokens,
+            ...(target.reasoningEffort ? { reasoningEffort: target.reasoningEffort } : {}),
+            ...(offerTools ? { tools } : {}),
+          },
+          req.signal,
+        )
+        for await (const ev of turn) {
+          if (ev.t === 'text_delta') {
+            text += ev.text
+            req.onText(ev.text)
+          } else if (ev.t === 'tool_call_done') calls.push(ev)
+          // inputTokens is uncached only; the casual stats count cached tokens inside `input`, as OpenAI does.
+          else if (ev.t === 'usage') {
+            usage.input += ev.usage.inputTokens + ev.usage.cacheReadTokens
+            usage.cached += ev.usage.cacheReadTokens
+            usage.output += ev.usage.outputTokens
+          }
+        }
+        usage.calls++
+        if (!calls.length || !offerTools) return usage
+        messages.push({
+          role: 'assistant',
+          content: [...(text ? [{ type: 'text' as const, text }] : []), ...calls.map((c) => ({ type: 'tool_use' as const, ...c }))],
+        })
+        const results: CanonicalContentBlock[] = []
+        for (const c of calls) {
+          const spec = req.tools!.find((t) => t.name === c.name)
+          let output: string
+          try {
+            const args = Object.fromEntries(Object.entries(c.input).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]))
+            output = spec ? await spec.run(args, req.signal) : `No tool named ${c.name}.`
+          } catch (e) {
+            output = `The tool failed: ${e instanceof Error ? e.message : e}`
+          }
+          results.push({ type: 'tool_result', toolUseId: c.id, name: c.name, output, isError: !spec })
+        }
+        messages.push({ role: 'user', content: results })
+        // Text before a tool call and the answer after it are one reply on screen.
+        if (text && !/\s$/.test(text)) req.onText(' ')
       }
     },
     async complete(system, user, signal, maxTokens = 1500) {
@@ -500,7 +526,7 @@ export function harnessProvider(s: Settings): Provider {
   }
 }
 
-/** Who answers a casual message: her own harness when Settings pick the waifufy engine, else the casual provider. */
+/** Who answers a casual message: always the harness's casual model (Settings → Engine & Models), whatever runs Work. */
 export function casualProvider(s: Settings, o: { claudePath?: string; you: string; name: string }): Provider {
-  return s.harness?.engine === 'waifufy' && !hasCasualKey() && !mockCasual() ? harnessProvider(s) : pickProvider(s.casual, o)
+  return mockCasual() ? pickProvider(s.casual, o) : harnessProvider(s)
 }

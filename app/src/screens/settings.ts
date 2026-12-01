@@ -894,6 +894,13 @@ function aboutPane() {
   </div>`
 }
 
+/** A role's model: typed, or picked from what Detect models found for the saved key. */
+function modelField(role: 'work' | 'casual', placeholder: string) {
+  return `<div class="set-path">${text(`harness.${role}.model`, `placeholder="${placeholder}"`)}
+    <button class="btn" type="button" data-act="models-detect" data-id="${role}" data-test="set-harness-${role}-detect">Detect models</button></div>
+    <select class="field" data-models-pick="${role}" data-test="set-harness-${role}-models" hidden></select>`
+}
+
 function harnessPane() {
   const engines: Opt[] = [
     { v: 'waifufy', label: 'Waifufy Harness', hint: 'Standalone unified engine (OpenAI, Raon, Anthropic API, Gemini, MCP Hub)' },
@@ -913,7 +920,7 @@ function harnessPane() {
       'Work Mode Provider (Waifufy Harness)',
       row('Provider', `<select class="field" data-bind="harness.work.provider" data-test="set-harness.work.provider">${providerOpts}</select>`) +
         row('Base URL', text('harness.work.baseUrl', 'placeholder="https://api.openai.com/v1"')) +
-        row('Model', text('harness.work.model', 'placeholder="gpt-6-luna"')) +
+        row('Model', modelField('work', 'gpt-6-luna')) +
         row('Reasoning effort', text('harness.work.reasoningEffort', 'placeholder="medium"')) +
         row(
           'Work API Key',
@@ -933,7 +940,7 @@ function harnessPane() {
       'Casual Mode Provider',
       row('Provider', `<select class="field" data-bind="harness.casual.provider" data-test="set-harness.casual.provider">${providerOpts}</select>`) +
         row('Base URL', text('harness.casual.baseUrl', 'placeholder="https://raon-api.krafton.ai/v1"')) +
-        row('Model', text('harness.casual.model', 'placeholder="raon-1-mini"')) +
+        row('Model', modelField('casual', 'raon-1-mini')) +
         row(
           'Casual API Key',
           `<div class="set-path"><input class="field" type="password" data-harness-key="casual" data-test="set-harness-casual-key" placeholder="Stored in DATA_DIR/auth (mode 0600)">
@@ -1318,8 +1325,36 @@ export function settingsScreen(): Screen {
     clockTimer = window.setInterval(() => (research.running && visible ? renderStatus() : clearInterval(clockTimer)), CLOCK_MS)
   }
 
+  /** Asks the provider for its models with the key this role uses; the answer fills the pick list (models_detected). */
+  function detectModels(role: 'work' | 'casual') {
+    ctx.store.flush()
+    const h = ctx.store.get().harness
+    const target = role === 'work' ? h.work : h.casual
+    ctx.link.send({ t: 'models_detect', role, provider: target.provider, baseUrl: target.baseUrl, ...(role === 'work' ? { authMode: h.work.authMode } : {}) })
+    ctx.toast('Asking the provider for its models…')
+  }
+
   function onServer(m: ServerMsg) {
     switch (m.t) {
+      case 'provider_key_saved':
+        // A new key: what it can use is the first thing worth knowing.
+        if (visible && m.has && !m.error && (m.provider === 'work' || m.provider === 'casual')) detectModels(m.provider)
+        return
+      case 'models_detected': {
+        if (!root) return
+        if (m.error) return ctx.toast(`Couldn't list models: ${m.error}`, 6000)
+        const list = m.models ?? []
+        const current = ctx.store.get().harness[m.role].model
+        const pick = q<HTMLSelectElement>(`[data-models-pick="${m.role}"]`)
+        pick.innerHTML = `<option value="">Pick one of ${list.length} detected models…</option>`
+          + list.map((id) => `<option value="${esc(id)}"${id === current ? ' selected' : ''}>${esc(id)}</option>`).join('')
+        pick.hidden = list.length === 0
+        if (!list.length) return ctx.toast('The provider listed no models for this key.', 6000)
+        return ctx.toast(
+          current && !list.includes(current) ? `Found ${list.length} models. "${current}" isn't one of them: pick one below the Model field.` : `Found ${list.length} models.`,
+          6000,
+        )
+      }
       case 'persona_preview':
         if (!root) return
         q('[data-test="persona-preview"]').textContent = m.text
@@ -2001,6 +2036,8 @@ export function settingsScreen(): Screen {
         ctx.toast(`Saved ${id} provider key.`)
         return react('happy')
       }
+      case 'models-detect':
+        return detectModels(id as 'work' | 'casual')
       case 'harness-key-clear':
         ctx.link.send({ t: 'provider_key_set', provider: id, key: '' })
         ctx.toast(`Cleared ${id} provider key.`)
@@ -2200,6 +2237,7 @@ export function settingsScreen(): Screen {
       root.addEventListener('change', (e) => {
         const t = e.target as HTMLInputElement
         if (t.dataset.mo === 'emotion') return motionState()
+        if (t.dataset.modelsPick && t.value) return write(`harness.${t.dataset.modelsPick}.model`, t.value)
         // Low-spec mode is this phone's own: it reloads the app into the other mode.
         if (t.dataset.lowspec !== undefined) return setLowSpec(t.checked)
         if (t.dataset.phoneEnabled === undefined) return

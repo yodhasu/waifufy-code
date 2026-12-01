@@ -4,7 +4,7 @@ import { appendFile, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFil
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { AFFECTION_TAGS, CONTEXT_TAG, OFFER_TAGS } from '../../affection.ts'
-import { parseCasual } from '../../casual/block.ts'
+import { casualBlock, parseCasual } from '../../casual/block.ts'
 import { EMOTIONS, type HistoryEntry, type Image, type ProviderKind, type RewindPoint } from '../../protocol.ts'
 import { DATA_DIR } from '../../settings.ts'
 import { clip, describeTool, toolLabel, toolOutput } from '../../tools.ts'
@@ -653,6 +653,7 @@ type ClaudeLine = {
   is_meta?: boolean
   isCompactSummary?: boolean
   timestamp?: string
+  version?: string
   gitBranch?: string
   cwd?: string
   content?: string
@@ -677,16 +678,16 @@ function claudeTagged(text: string, tag: string): string | undefined {
   return m ? m[1] : undefined
 }
 
-export async function importClaudeTranscript(id: string, cwd: string): Promise<boolean> {
-  if (!isSessionId(id) || hasTranscript(id)) return false
+/** A Claude Code transcript's active chain (leaf back to root, then in order); undefined when there is none. */
+async function readClaudeChain(id: string, cwd: string): Promise<ClaudeLine[] | undefined> {
   const srcFile = await findClaudeTranscriptFile(id, cwd)
-  if (!srcFile) return false
+  if (!srcFile) return undefined
 
   let raw = ''
   try {
     raw = await readFile(srcFile, 'utf8')
   } catch {
-    return false
+    return undefined
   }
 
   const rawLines = raw.split(/\r?\n/).filter((l) => l.trim().length > 0)
@@ -699,7 +700,7 @@ export async function importClaudeTranscript(id: string, cwd: string): Promise<b
       if (i < rawLines.length - 1) console.warn(`[transcript] import ${id}: skipping corrupt line ${i + 1}`)
     }
   }
-  if (parsed.length === 0) return false
+  if (parsed.length === 0) return undefined
 
   // Reconstruct linear active chain from leaf back through parentUuid / logicalParentUuid when available.
   const byUuid = new Map<string, ClaudeLine>()
@@ -723,7 +724,11 @@ export async function importClaudeTranscript(id: string, cwd: string): Promise<b
   } else {
     ordered = parsed.filter((l) => !l.isSidechain)
   }
+  return ordered
+}
 
+/** Claude Code lines as canonical records, a meta record first. */
+function claudeLinesToRecords(ordered: ClaudeLine[], id: string, cwd: string): TranscriptRecord[] {
   const firstTs = Date.parse(ordered[0]?.timestamp ?? '') || Date.now()
   const gitBranch = ordered.find((l) => typeof l.gitBranch === 'string' && l.gitBranch)?.gitBranch
   const out: TranscriptRecord[] = [
@@ -903,6 +908,14 @@ export async function importClaudeTranscript(id: string, cwd: string): Promise<b
       })
     }
   }
+  return out
+}
+
+export async function importClaudeTranscript(id: string, cwd: string): Promise<boolean> {
+  if (!isSessionId(id) || hasTranscript(id)) return false
+  const ordered = await readClaudeChain(id, cwd)
+  if (!ordered) return false
+  const out = claudeLinesToRecords(ordered, id, cwd)
 
   const dest = transcriptPath(id)
   await mkdir(dirname(dest), { recursive: true })
@@ -914,5 +927,111 @@ export async function importClaudeTranscript(id: string, cwd: string): Promise<b
     await rm(tmp, { force: true }).catch(() => {})
     throw e
   }
+  return true
+}
+
+// ---------------------------------------------------------------- engine switch: one conversation, two transcripts
+
+/** Exported tool results are clipped: Claude gets the gist of what happened, not every byte. */
+const EXPORT_TOOL_CHARS = 1500
+
+const lineTs = (l: { timestamp?: string }) => Date.parse(l.timestamp ?? '') || 0
+
+/**
+ * Before the harness resumes a session: imports a Claude Code save the first time, and later only the Claude lines
+ * newer than this transcript's last record (what was said while Claude Code ran it). Lines this side exported keep
+ * their original times, so they are never read back.
+ */
+export async function syncFromClaude(id: string, cwd: string): Promise<boolean> {
+  if (!isSessionId(id)) return false
+  if (!hasTranscript(id)) return importClaudeTranscript(id, cwd)
+  const ordered = await readClaudeChain(id, cwd)
+  if (!ordered) return false
+  const { records } = await readTranscript(id, { includeTombstoned: true })
+  const last = Math.max(0, ...records.map((r) => r.ts))
+  const fresh = ordered.filter((l) => lineTs(l) > last)
+  if (!fresh.length) return false
+  const out = claudeLinesToRecords(fresh, id, cwd).filter((r) => r.type !== 'meta')
+  if (!out.length) return false
+  await appendFile(transcriptPath(id), out.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8')
+  return true
+}
+
+/**
+ * Before Claude Code resumes a session: appends what the harness said since the Claude save's last line, as plain
+ * text turns (tool calls folded into her reply, casual chat as casual blocks), creating the save when the session
+ * began on the harness.
+ */
+export async function syncToClaude(id: string, cwd: string): Promise<boolean> {
+  if (!isSessionId(id) || !hasTranscript(id)) return false
+  const projects = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects')
+  const file = (await findClaudeTranscriptFile(id, cwd)) ?? join(projects, cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${id}.jsonl`)
+  const lines: ClaudeLine[] = existsSync(file)
+    ? (await readFile(file, 'utf8')).split(/\r?\n/).flatMap((l) => {
+        try {
+          return l.trim() ? [JSON.parse(l) as ClaudeLine] : []
+        } catch {
+          return []
+        }
+      })
+    : []
+  const lastTs = Math.max(0, ...lines.map(lineTs))
+  const chain = lines.filter((l) => l.uuid && !l.isSidechain && (l.type === 'user' || l.type === 'assistant' || l.type === 'system'))
+  const version = [...lines].reverse().find((l) => l.version)?.version
+  const gitBranch = [...lines].reverse().find((l) => l.gitBranch)?.gitBranch
+  const { active } = await readTranscript(id)
+  const fresh = active.filter((r) => r.ts > lastTs)
+  if (!fresh.length) return false
+
+  let parent: string | null = chain.at(-1)?.uuid ?? null
+  const out: string[] = []
+  const push = (ts: number, kind: 'user' | 'assistant', text: string, model?: string) => {
+    const uuid = randomUUID()
+    const base = { parentUuid: parent, isSidechain: false, userType: 'external', cwd, sessionId: id, ...(version ? { version } : {}), ...(gitBranch ? { gitBranch } : {}), timestamp: new Date(ts).toISOString(), uuid }
+    const message =
+      kind === 'user'
+        ? { role: 'user', content: text }
+        : { id: `msg_waifufy_${uuid.replace(/-/g, '')}`, type: 'message', role: 'assistant', model: model || 'waifufy', content: [{ type: 'text', text }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 0, output_tokens: 0 } }
+    out.push(JSON.stringify({ ...base, type: kind, message }))
+    parent = uuid
+  }
+  // Her reply so far: text, tool calls and their results, folded into one assistant line at the next user turn.
+  // A folded line carries its newest record's time, so the next sync doesn't take that record as unsent.
+  let reply: { ts: number; parts: string[]; model?: string } | undefined
+  const flush = () => {
+    if (reply?.parts.length) push(reply.ts, 'assistant', reply.parts.join('\n\n'), reply.model)
+    reply = undefined
+  }
+  const say = (ts: number, part: string, model?: string) => {
+    reply ??= { ts, parts: [] }
+    reply.ts = ts
+    reply.parts.push(part)
+    reply.model ??= model
+  }
+  for (let i = 0; i < fresh.length; i++) {
+    const r = fresh[i]!
+    if (r.type === 'user' && r.mode === 'casual') {
+      flush()
+      const next = fresh[i + 1]
+      const paired = next?.type === 'assistant' && next.mode === 'casual' ? (i++, next) : undefined
+      push(paired?.ts ?? r.ts, 'user', casualBlock(r.text, paired?.text ?? ''))
+    } else if (r.type === 'assistant' && r.mode === 'casual') {
+      flush()
+      push(r.ts, 'user', casualBlock('', r.text))
+    } else if (r.type === 'user') {
+      flush()
+      push(r.ts, 'user', r.shell ? `<bash-input>${r.text}</bash-input>` : r.text)
+    } else if (r.type === 'assistant') {
+      if (r.text.trim()) say(r.ts, r.text, r.model)
+    } else if (r.type === 'tool_use') {
+      say(r.ts, `[${r.name}] ${clip(JSON.stringify(r.input), EXPORT_TOOL_CHARS)}`)
+    } else if (r.type === 'tool_result') {
+      say(r.ts, `[${r.name} ${r.isError ? 'failed' : 'result'}] ${clip(r.output, EXPORT_TOOL_CHARS)}`)
+    }
+  }
+  flush()
+  if (!out.length) return false
+  await mkdir(dirname(file), { recursive: true })
+  await appendFile(file, out.join('\n') + '\n', 'utf8')
   return true
 }

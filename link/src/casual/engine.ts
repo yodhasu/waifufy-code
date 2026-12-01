@@ -14,7 +14,7 @@ import type { Moment, Spoke } from './initiative.ts'
 import type { HeartBox } from './modes.ts'
 import type { Memory } from './memory.ts'
 import { casualSystem, contextNote, historyMessages, REPLY_MAX_TOKENS, type PoolEntry } from './prompt.ts'
-import { casualProvider, claudeProvider, mockCasual, type Provider, type ToolSpec, type Usage } from './providers.ts'
+import { casualProvider, mockCasual, type Provider, type ToolSpec, type Usage } from './providers.ts'
 
 /** Her appraisal of the user's message: joy, sadness, anger, surprise, fear (-1 – 1), confidence, a work request. */
 export type Appraisal = { feel: number[]; confidence: number; work: boolean }
@@ -146,6 +146,7 @@ export class CasualEngine {
   private initiating = false
   private toolSeq = 0
   readonly usage: Usage = { input: 0, cached: 0, output: 0, calls: 0 }
+  private turns = 0
 
   constructor(o: EngineOptions) {
     this.o = o
@@ -322,20 +323,29 @@ export class CasualEngine {
     }
 
     let error: string | undefined
-    let provider = this.provider(s)
+    const provider = this.provider(s)
     try {
-      const req = { system, messages, tools, maxTokens: REPLY_MAX_TOKENS, signal: abort.signal, onText }
-      let used: Usage
-      try {
-        used = await provider.chat(req)
-      } catch (e) {
-        // The chosen API failed before she said anything: Claude answers instead, as with no key at all.
-        if (abort.signal.aborted || streamed > 0 || provider.label.startsWith('Claude') || mockCasual()) throw e
-        console.warn(`[casual] ${provider.label} failed, Claude answers instead: ${e instanceof Error ? e.message : e}`)
-        provider = claudeProvider(s.casual, { claudePath: this.o.claudePath, you: addressOf(s), name: this.name(s) })
-        used = await provider.chat(req)
-      }
+      // No silent fallback to another model: a failing casual provider shows as an error, so Settings can be fixed.
+      const used = await provider.chat({ system, messages, tools, maxTokens: REPLY_MAX_TOKENS, signal: abort.signal, onText })
       for (const k of ['input', 'cached', 'output', 'calls'] as const) this.usage[k] += used[k]
+      this.turns++
+      emit({
+        t: 'casual_stats',
+        stats: {
+          casual: true,
+          costUsd: 0,
+          turns: this.turns,
+          apiMs: 0,
+          tokensIn: this.usage.input - this.usage.cached,
+          tokensOut: this.usage.output,
+          cacheRead: this.usage.cached,
+          cacheWrite: 0,
+          // The last call's prompt is her context now; the provider doesn't say its window, so there's no max.
+          context: { used: used.input, max: 0, parts: [] },
+          limits: {},
+          model: provider.label,
+        },
+      })
       console.log(`[casual] ${provider.label}: in ${used.input} (cached ${used.cached}), out ${used.output}, ${used.calls} call(s); session ${this.usage.input}/${this.usage.cached}/${this.usage.output}; felt ${feel.appraisal ? JSON.stringify(feel.appraisal) : 'nothing'}`)
     } catch (e) {
       if (!abort.signal.aborted) error = e instanceof Error ? e.message : String(e)

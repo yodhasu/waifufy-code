@@ -283,14 +283,15 @@ await test('Claude blocks keep older lines in stable chunks', () => {
   eq(b.at(-1).text.trim(), 'y', 'newest last')
 })
 
-await test('casual chat follows the harness engine chosen in Settings', () => {
+await test('casual chat always answers with the harness casual model, whatever engine runs Work', () => {
   const s = defaultSettings()
   s.harness.casual.model = 'harness-casual-model'
+  s.casual.provider = 'claude'
   const ctx = { you: 'Master', name: 'Rem' }
-  s.harness.engine = 'waifufy'
-  eq(casualProvider(s, ctx).label, 'harness-casual-model', 'waifufy engine answers with its casual model')
-  s.harness.engine = 'claude'
-  ok(casualProvider(s, ctx).label !== 'harness-casual-model', 'claude engine keeps the casual provider')
+  for (const engine of ['waifufy', 'claude']) {
+    s.harness.engine = engine
+    eq(casualProvider(s, ctx).label, 'harness-casual-model', `${engine} engine`)
+  }
 })
 
 console.log(failures ? `\n${failures} failed` : '\nall passed')

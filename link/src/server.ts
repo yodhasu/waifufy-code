@@ -17,13 +17,15 @@ import { findBlender, openInBlender } from './blender.ts'
 import { hasVoiceKey, setVoiceKey, synthesize } from './tts.ts'
 import { searchFiles } from './files.ts'
 import { buildPersona } from './persona.ts'
-import { CTL_OPS, EMOTIONS, type ClientMsg, type FileHit, type PermissionModeName, type ServerMsg, type SessionEvent, type Settings } from './protocol.ts'
+import { CTL_OPS, EMOTIONS, PROVIDER_KINDS, type ClientMsg, type FileHit, type PermissionModeName, type ServerMsg, type SessionEvent, type Settings } from './protocol.ts'
 import { research } from './research.ts'
 import { deleteSave, errorText, getSave, isSaveId, latestLove, listSaves, loadHistory, remember, renameSave, saveMeta, shortPath, unhide } from './saves.ts'
 import { applyCard, cardLove, keepCard, deleteCard, ensureCard, exportCard, importCard, isCardId, listCards, newCard, readCard, setCardLove, syncCard } from './cards.ts'
 import type { SessionApi, SessionFactory } from './session-api.ts'
 import { createSession } from './session.ts'
 import { createWaifufySession } from './harness/session.ts'
+import { listModels } from './harness/providers/models.ts'
+import { syncToClaude } from './harness/store/transcript.ts'
 import {
   cancelActiveChatGptOAuth,
   getChatGptOAuthStatus,
@@ -545,7 +547,7 @@ type Live = {
 }
 
 /** Session events that each replace the one before; replayed to a window that attaches. */
-const STATE_EVENTS = new Set<SessionEvent['t']>(['started', 'ready', 'session_id', 'commands', 'stats', 'todos', 'bg_tasks', 'state', 'chat_mode'])
+const STATE_EVENTS = new Set<SessionEvent['t']>(['started', 'ready', 'session_id', 'commands', 'stats', 'casual_stats', 'todos', 'bg_tasks', 'state', 'chat_mode'])
 const ASK_EVENTS = new Set<SessionEvent['t']>(['ask_permission', 'ask_question', 'ask_plan', 'ask_elicit'])
 
 let current: Live | undefined
@@ -644,6 +646,10 @@ async function start(m: Extract<ClientMsg, { t: 'start' }>) {
     // Read inside the settings queue, so a settings_set sent just before (the profile, saved before New Game) is in the persona.
     const settings = await rememberDir(cwd)
     const love = await cardLove(settings.card)
+    // Claude Code resuming a session the harness also ran: it gets the harness's newer turns first (engine switch).
+    if (m.resume && settings.harness?.engine !== 'waifufy' && !MOCK) {
+      await syncToClaude(m.resume, cwd).catch((e) => console.warn(`[session] sync to Claude: ${e}`))
+    }
     if (gen !== startGen) return
     // From here to `current = live` nothing awaits, so no other start can slip in between.
     live = makeLive(m.epoch, cwd, settings.card)
@@ -1116,6 +1122,14 @@ async function handle(ws: WebSocket, m: ClientMsg) {
       } catch (e) {
         sendTo(ws, { t: 'provider_key_saved', provider: m.provider, has: false, error: errorText(e) })
       }
+      return
+    }
+    case 'models_detect': {
+      need((m.role === 'work' || m.role === 'casual') && PROVIDER_KINDS.includes(m.provider) && typeof m.baseUrl === 'string', 'models_detect')
+      const { role } = m
+      void listModels({ provider: m.provider, baseUrl: m.baseUrl, authMode: m.authMode, profileId: role })
+        .then((models) => sendTo(ws, { t: 'models_detected', role, models }))
+        .catch((e) => sendTo(ws, { t: 'models_detected', role, error: errorText(e) }))
       return
     }
     case 'oauth_chatgpt_start': {

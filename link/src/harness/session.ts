@@ -59,8 +59,7 @@ import { completePlainText, resolveRoleTarget } from './providers/index.ts'
 import { emptyUsage, type CanonicalMessage, type ProviderUsage } from './providers/types.ts'
 import { openSqliteMemory, type SqliteMemory } from './store/memory.ts'
 import {
-  hasTranscript,
-  importClaudeTranscript,
+  syncFromClaude,
   readTranscript,
   rewindFiles,
   rewindPoints,
@@ -186,11 +185,9 @@ export class WaifufySession implements SessionApi {
       for (const i of catalog.instructions) this.loadedNestedPaths.add(i.path)
       this.registerTools()
 
-      // Resume existing Waifufy transcript or auto-import an older Claude save
+      // Resume: import a Claude save the first time, and later whatever Claude Code added since (engine switch).
       if (this.opts.resume) {
-        if (!hasTranscript(this.sid)) {
-          await importClaudeTranscript(this.sid, this.cwd).catch(() => false)
-        }
+        await syncFromClaude(this.sid, this.cwd).catch((e) => console.warn(`[harness] sync from Claude: ${e}`))
         if (this.opts.resumeAt) {
           await tombstoneAfter(this.sid, this.opts.resumeAt, 'rewind').catch(() => [])
         }

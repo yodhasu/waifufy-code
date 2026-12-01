@@ -412,15 +412,17 @@ export function seedDream(dataDir, bucket, dreamObj) {
 export function seedFakeAuth(dataDir, keysObj = {}, { legacyCasualKey = false } = {}) {
   const authDir = join(dataDir, 'auth')
   mkdirSync(authDir, { recursive: true, mode: 0o700 })
+  // The link's key store (harness/providers/oauth.ts): API keys in one keys.json; other files (OAuth) as given.
+  const keys = {}
   for (const [provider, value] of Object.entries(keysObj)) {
     if (!value) continue
     if (provider === 'casual' && legacyCasualKey) {
       writeFileSync(join(dataDir, 'casual-api.key'), `${value}\n`, { mode: 0o600 })
       continue
     }
-    const content = typeof value === 'string' ? `${value}\n` : JSON.stringify(value, null, 2) + '\n'
-    const ext = typeof value === 'string' ? 'key' : 'json'
-    writeFileSync(join(authDir, `${provider}.${ext}`), content, { mode: 0o600 })
+    if (typeof value === 'string') keys[provider] = value
+    else writeFileSync(join(authDir, `${provider}.json`), JSON.stringify(value, null, 2) + '\n', { mode: 0o600 })
   }
+  if (Object.keys(keys).length) writeFileSync(join(authDir, 'keys.json'), JSON.stringify({ version: 1, keys }, null, 2) + '\n', { mode: 0o600 })
   return authDir
 }

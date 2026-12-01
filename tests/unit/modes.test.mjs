@@ -93,7 +93,8 @@ try {
     desk.send({ t: 'chat_mode', mode: 'casual' })
     const m = await desk.next((x) => x.t === 'chat_mode')
     ok(m.mode === 'casual', `mode ${m.mode}`)
-    await desk.next((x) => x.t === 'aside')
+    // Her line can come in the same batch as the mode, before a waiter for it exists.
+    if (!desk.since(at).some((x) => x.t === 'aside')) await desk.next((x) => x.t === 'aside')
     ok(/talk for a while/.test(textOf(desk.since(at))), textOf(desk.since(at)))
   })
 

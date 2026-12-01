@@ -222,6 +222,9 @@
 /* ---------- Appearance, Claude, About ---------- */
 .set-path { display: flex; align-items: center; gap: 8px; }
 .set-path .field { flex: 1; min-width: 0; }
+/* Detect models' pick list, under the Model field. */
+.field[data-models-pick] { margin-top: 8px; width: 100%; }
+.field[data-models-pick][hidden] { display: none; }
 .set-pathtext { flex: 1; min-width: 0; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--panel-line); overflow-wrap: anywhere; font-size: 12.5px; }
 #screen-settings .set-pathtext { background: var(--panel-inset); color: var(--text); }
 .set-found { margin: 0; font-size: 12.5px; color: var(--ok); overflow-wrap: anywhere; }

@@ -8,7 +8,7 @@ import { addressOf, defaultSettings } from '../settings.ts'
 import { FeelParser, stripForPool } from './engine.ts'
 import type { JournalEntry, Memory, Tune } from './memory.ts'
 import { casualSystem } from './prompt.ts'
-import { casualProvider, claudeProvider, harnessProvider, hasCasualKey, mockCasual, pickProvider, type Provider } from './providers.ts'
+import { casualProvider, claudeProvider, harnessProvider, mockCasual, pickProvider, type Provider } from './providers.ts'
 
 /** Fewer new exchanges than this aren't worth a reflection. */
 const MIN_NEW = 6
@@ -23,7 +23,7 @@ const running = new Set<string>()
 function judgeProvider(s: Settings, ctx: { claudePath?: string; you: string; name: string }): Provider {
   if (mockCasual() && !process.env.WC_CASUAL_KEY) return pickProvider(s.casual, ctx)
   if (s.harness?.engine === 'waifufy') {
-    return hasCasualKey() ? pickProvider(s.casual, ctx) : harnessProvider(s)
+    return harnessProvider(s, 'utility')
   }
   return s.casual.learnWith === 'casual' ? pickProvider(s.casual, ctx) : claudeProvider(s.casual, ctx)
 }

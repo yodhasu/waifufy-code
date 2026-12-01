@@ -45,6 +45,7 @@ export default {
         harness: {
           engine: 'waifufy',
           work: { provider: 'openai-responses', baseUrl: llm.openaiV1, model: 'gpt-6-luna' },
+          casual: { provider: 'openai-chat', baseUrl: llm.openaiV1, model: 'raon-1-mini' },
           utility: { provider: 'openai-chat', baseUrl: llm.openaiV1, model: 'raon-1-mini' },
         },
         casual: {
@@ -263,7 +264,7 @@ export default {
           mock: true,
           engine: 'claude',
           settings: {
-            harness: { engine: 'claude' },
+            harness: { engine: 'claude', casual: { provider: 'openai-chat', baseUrl: llm.openaiV1, model: 'raon-1-mini' } },
             casual: { provider: 'openai', baseUrl: llm.openaiV1, model: 'raon-1-mini', shareWork: true },
           },
           seedData(dataDir) {

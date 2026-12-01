@@ -37,6 +37,8 @@ export const JOINED_KEY = 'wc.phone.joined'
 const TUTORIAL_DELAY_MS = 600
 /** SKIP stays on this long after her turn, so its last page still flies past before reading speed comes back. */
 const SKIP_SETTLE_MS = 1500
+/** The engine-switch card comes down by itself after this, if the session never reports back. */
+const SWITCH_TIMEOUT_MS = 60_000
 /** A headpat earns a point at most this often, so stroking her nonstop can't fill the hearts. */
 const HEADPAT_POINT_MS = 5 * 60_000
 /** With the app open this long, her next reply carries a rest reminder; then again every as long. */
@@ -198,6 +200,13 @@ export function chatScreen(): Screen {
   let ready = false
   let ended = false
   let running = false
+  /** The engine chosen in Settings; when it differs from the session's, the session resumes on it. */
+  let engine: string | undefined
+  /** Set when Settings changed the engine: the switch runs once the chat shows again and no turn is running. */
+  let engineSwitch = false
+  let switchTimer: number | undefined
+  /** The switch began in casual mode: the resumed session (which starts in work) goes back to it. */
+  let backToCasual = false
   let visible = false
   let cwd = ''
   let title = ''
@@ -209,6 +218,10 @@ export function chatScreen(): Screen {
   let commands: Command[] = []
   let models: ModelChoice[] = []
   let stats: Stats | undefined
+  /** Casual mode's own numbers (Claude engine only: the harness reports casual through its usual stats). */
+  let casualStats: Stats | undefined
+  /** The engine the running session started on. */
+  let sessionEngine: string | undefined
   /** The model as the CLI reports it (resolved id) or as last picked (alias). */
   let model: string | undefined
   let mode: PermissionModeName = 'default'
@@ -590,6 +603,8 @@ export function chatScreen(): Screen {
   // ---------------------------------------------------------------- pickers, details, help
 
   function openModels() {
+    // Her casual model is chosen in Settings, not from the session's list.
+    if (chatMode === 'casual') return ctx.router.go('settings', { tab: 'harness' })
     if (!models.length) return ctx.toast(`${charName()} is still getting ready…`)
     const current = model
     const body = `<div class="picks">${models.map((m) => {
@@ -899,9 +914,27 @@ export function chatScreen(): Screen {
     return true
   }
 
+  /** On Claude Code, casual chat runs on the harness beside the session, so the panel shows its own numbers. */
+  function casualOwnStats() {
+    return chatMode === 'casual' && sessionEngine === 'claude'
+  }
+
+  /** The left panel's gauges and badges for whatever answers now: the session, or her casual chat. */
+  function renderStats() {
+    const casual = casualOwnStats()
+    const shown = casual
+      ? casualStats ?? { casual: true, costUsd: 0, turns: 0, apiMs: 0, tokensIn: 0, tokensOut: 0, cacheRead: 0, cacheWrite: 0, limits: {}, model: settings().harness.casual.model }
+      : stats
+    if (shown) panels.stats(shown)
+    if (chatMode === 'casual') return panels.casual()
+    panels.model(model)
+    panels.mode(mode)
+  }
+
   function onChatMode(next: ChatMode) {
     const changed = next !== chatMode
     chatMode = next
+    renderStats()
     input.setChat(next)
     root?.setAttribute('data-chat', next)
     if (ready && !ended) input.setEnabled(true, placeholder())
@@ -941,7 +974,7 @@ export function chatScreen(): Screen {
   }
 
   function cycleMode() {
-    if (!live || ended) return
+    if (!live || ended || chatMode === 'casual') return
     // The CLI's cycle: bypass only when the session started with it, auto only when the model offers it.
     const current = models.find((x) => x.value === model || x.resolved === model)
     const auto = current?.supportsAuto ?? (autoSeen || settings().claude.permissionMode === 'auto')
@@ -1051,6 +1084,8 @@ export function chatScreen(): Screen {
     commands = []
     models = []
     stats = undefined
+    casualStats = undefined
+    sessionEngine = settings().harness.engine
     model = undefined
     mode = settings().claude.permissionMode
     autoSeen = mode === 'auto'
@@ -1130,6 +1165,36 @@ export function chatScreen(): Screen {
 
   function restart() {
     start({ cwd, resume: sessionId, title })
+  }
+
+  /** Resumes the live session on the engine just chosen in Settings, once the chat shows and no turn is running. */
+  function switchEngine() {
+    if (!live || ended || !sessionId) return void (engineSwitch = false)
+    if (running || !visible) return void (engineSwitch = true)
+    engineSwitch = false
+    // Changed and changed back before Settings closed: nothing to switch.
+    if (engine === sessionEngine) return
+    // Settings saves are debounced: the link must have the new engine before the session restarts.
+    ctx.store.flush()
+    backToCasual = chatMode === 'casual'
+    restart()
+    switching(true)
+  }
+
+  /** The loading card in the middle of the screen while the session comes back on the new engine. */
+  function switching(on: boolean) {
+    window.clearTimeout(switchTimer)
+    root.querySelector('.engine-switch')?.remove()
+    if (!on) return
+    const name = engine === 'waifufy' ? 'Waifufy Harness' : 'Claude Code'
+    const el = document.createElement('div')
+    el.className = 'engine-switch'
+    el.dataset.test = 'engine-switch'
+    el.setAttribute('role', 'status')
+    el.innerHTML = `<i></i><b>Switching to ${esc(name)}…</b><small>Bringing your conversation along</small>`
+    root.append(el)
+    // Never left up for good: the session's own error shows if it doesn't come back.
+    switchTimer = window.setTimeout(() => switching(false), SWITCH_TIMEOUT_MS)
   }
 
   async function saveMeta(withThumb: boolean) {
@@ -1282,6 +1347,7 @@ export function chatScreen(): Screen {
     }
     lastError = undefined
     if (replaying) return
+    if (engineSwitch) window.setTimeout(switchEngine)
     // The computer owns the save: a phone writing its own play time and thumbnail would undo the desktop's.
     if (!ctx.link.remote) saveAfterStats()
     // What was sent for her next step reached her in this turn, or runs next on its own; a held message goes now. However
@@ -1388,6 +1454,9 @@ export function chatScreen(): Screen {
   }
 
   function onSession(m: SessionEvent) {
+    if (m.t === 'ready' || m.t === 'ended' || m.t === 'error') switching(false)
+    if (m.t === 'ready' && backToCasual) (backToCasual = false), ctx.link.send({ t: 'chat_mode', mode: 'casual' })
+    if (m.t === 'ended') backToCasual = false
     switch (m.t) {
       case 'started': return onStarted(m)
       case 'ready':
@@ -1483,9 +1552,12 @@ export function chatScreen(): Screen {
         stats = m.stats
         model = m.stats.model ?? model
         if (m.stats.mode) (mode = m.stats.mode), (autoSeen ||= mode === 'auto')
-        panels.stats(m.stats)
+        if (!casualOwnStats()) renderStats()
         warnContext(m.stats)
         return flushSave()
+      case 'casual_stats':
+        casualStats = m.stats
+        return void (casualOwnStats() && renderStats())
       case 'notice': return onNotice(m)
       case 'shell_result': return onShell(m)
       case 'turn_end': return onTurnEnd(m)
@@ -2029,10 +2101,16 @@ export function chatScreen(): Screen {
         modSlots.sync(m.mods)
       })
       ctx.link.onStatus((s) => void (s === 'up' && visible && !ctx.link.remote && ctx.link.send({ t: 'mods' })))
+      engine = ctx.store.get().harness.engine
       ctx.store.subscribe((s) => {
         panels.identity(s)
         updateRibbon()
         updateSpinner()
+        if (s.harness.engine !== engine) {
+          engine = s.harness.engine
+          engineSwitch = true
+          switchEngine()
+        }
       })
 
       // Phone: back in front, her notification thread is read; a Reply typed in it is a message to her.
@@ -2063,6 +2141,7 @@ export function chatScreen(): Screen {
       // Back from Settings: the session is still running.
       if (!live) return ctx.router.go('title')
       panels.identity(settings())
+      if (engineSwitch) switchEngine()
       if (!layers.length) input.focus()
     },
 

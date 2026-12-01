@@ -100,6 +100,8 @@
   background: color-mix(in oklab, var(--warn) 12%, var(--chip)); }
 .chat .badge.mode[data-mode='bypassPermissions'] { border-color: var(--bad); color: var(--bad-ink);
   background: color-mix(in oklab, var(--bad) 12%, var(--chip)); }
+.chat .badge.mode[data-mode='casual'] { border-color: var(--c-messages); cursor: default;
+  background: color-mix(in oklab, var(--c-messages) 12%, var(--chip)); }
 
 .chat .left-foot { margin-top: auto; display: flex; justify-content: space-between; align-items: flex-end; gap: 10px;
   color: var(--heading); }
@@ -829,3 +831,13 @@ html[data-lowspec='1'] .chat .chatroom { display: flex; }
 .chat .chip-tokens .v { display: flex; flex-direction: column; gap: 1px; font-size: 11.5px; line-height: 1.25; }
 .chat .chip-tokens .tok-row { display: block; white-space: nowrap; }
 .chat .act-modal pre { max-height: 360px; overflow: auto; }
+
+/* Switching engines: a card in the middle of the stage until the session is back. */
+.chat .engine-switch { position: absolute; inset: 0; margin: auto; width: fit-content; height: fit-content; z-index: 60;
+  display: grid; justify-items: center; gap: 8px; padding: 22px 30px; border-radius: 14px; border: 1px solid var(--panel-line);
+  background: var(--panel-solid); color: var(--text); box-shadow: 0 12px 40px var(--overlay); animation: fade .2s; }
+.chat .engine-switch i { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--panel-line);
+  border-top-color: var(--accent); animation: spin .9s linear infinite; }
+.chat .engine-switch b { font-size: 15px; }
+.chat .engine-switch small { color: var(--text-soft); }
+@media (prefers-reduced-motion: reduce) { .chat .engine-switch i { animation-duration: 3s; } }
