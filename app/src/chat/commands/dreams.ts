@@ -123,6 +123,15 @@ export function dreamsCommand(host: CommandHost, _args: string, _typed: string) 
     addBucket('Applied overlays', state.applied)
     addBucket('Rejected', state.rejected)
 
+    const totalDreams = state.pending.length + state.approved.length + state.applied.length + state.rejected.length
+    const emptyBody = totalDreams === 0
+      ? detailRows([
+          ['How it works', 'Completed sessions record traces in DATA_DIR/traces/. Running a Sleep → Dreaming cycle audits those traces independently and proposes harness prompt, skill, or MCP recipe improvements.'],
+          ['Approval gate', 'Every proposed dream lands here as Pending. Nothing touches live runtime overlays until you approve it.'],
+          ['Next step', 'Select "Run Sleep → Dreaming cycle now" above after completing a few sessions.'],
+        ])
+      : undefined
+
     return {
       title: 'Dreams & Sleep (Self-Learn)',
       subtitle: `${state.pending.length} pending · ${state.approved.length} approved · ${state.applied.length} applied`,
@@ -130,6 +139,7 @@ export function dreamsCommand(host: CommandHost, _args: string, _typed: string) 
         name: host.charName(),
         text: 'Dreams are audited independently so my own sessions stay clean. Review and approve any harness improvements here.',
       },
+      ...(emptyBody ? { body: emptyBody } : {}),
       groups,
       empty: 'No dreams yet. Run a Sleep → Dreaming cycle after some sessions to audit traces.',
       reload: async () => {

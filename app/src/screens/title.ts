@@ -97,7 +97,8 @@ export function titleScreen(): Screen {
     const s = ctx.store.get()
     const name = waifuName(s)
     const latest = saves[0]
-    root.querySelector('.ttl-sub')!.textContent = `${name} · your Claude Code ${relationWord(s)}`
+    const usingWaifufy = s.harness?.engine === 'waifufy'
+    root.querySelector('.ttl-sub')!.textContent = `${name} · your ${usingWaifufy ? 'AI coding' : 'Claude Code'} ${relationWord(s)}`
 
     // A phone joins the computer's session; its Exit closes the app (the session goes on on the computer).
     item('join').hidden = !ctx.link.remote
@@ -114,7 +115,6 @@ export function titleScreen(): Screen {
     item('settings').querySelector('.ttl-hint')!.textContent = `You, ${name}, her looks and her voice`
     item('exit').querySelector('.ttl-hint')!.textContent = 'See you next time'
 
-    const usingWaifufy = s.harness?.engine === 'waifufy'
     const claudeOnlyError = usingWaifufy && auth?.engine !== 'waifufy'
     const loggedOut = auth?.loggedIn === false && !claudeOnlyError
     const banner = root.querySelector<HTMLElement>('.ttl-banner')!
@@ -123,7 +123,7 @@ export function titleScreen(): Screen {
     if (loginBtn) loginBtn.hidden = usingWaifufy || !loggedOut
     if (loggedOut) {
       banner.querySelector('.ttl-banner-text')!.textContent = usingWaifufy
-        ? auth?.error || 'Waifufy Harness needs a provider API key or ChatGPT sign-in in Settings → Harness.'
+        ? auth?.error || 'Waifufy Harness needs a provider API key or ChatGPT sign-in in Settings → Engine & Models.'
         : loginOpened
           ? 'A login window opened. Finish signing in there, and I will check again when you come back.'
           : auth?.error
@@ -153,8 +153,12 @@ export function titleScreen(): Screen {
           : h < EVENING
             ? `Welcome back, ${addr}.`
             : `Good evening, ${addr}.`
-    const ask = a?.loggedIn === false
-      ? "I can't reach Claude until you log in, though…"
+    const usingWaifufy = s.harness?.engine === 'waifufy'
+    const claudeOnlyErr = usingWaifufy && a?.engine !== 'waifufy'
+    const ask = a?.loggedIn === false && !claudeOnlyErr
+      ? usingWaifufy
+        ? 'Add a provider key in Settings → Engine & Models and we can get started…'
+        : "I can't reach Claude until you log in, though…"
       : hasSaves
         ? 'Shall we pick up where we left off?'
         : 'What shall we build together today?'

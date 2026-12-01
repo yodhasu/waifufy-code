@@ -103,7 +103,7 @@ async function modelScreen(host: CommandHost): Promise<MenuScreen> {
       : `${GLYPH.low} Effort not supported${m ? ` for ${m.displayName}` : ''}`
     return {
       title: 'Select model',
-      subtitle: 'Switch between Claude models. Your pick becomes the default for new sessions. For other/previous model names, specify with --model.',
+      subtitle: 'Switch the active AI model for this session.',
       groups: [{
         rows: now.models.map((x): MenuRow => ({ id: x.value, label: x.displayName, hint: x.description, on: x === now.model })),
       }],

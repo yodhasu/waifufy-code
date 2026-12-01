@@ -895,19 +895,50 @@ export class WaifufySession implements SessionApi {
         }
       case 'getContextUsage': {
         const ctx = this.estimateContextBreakdown()
+        const freeTokens = Math.max(0, ctx.max - ctx.used - ctx.reserveTokens)
+        const mcpStatuses = this.mcpHub?.statusList() ?? []
+        const mcpTools = mcpStatuses.flatMap((m) =>
+          m.tools.map((t) => ({ name: t.name, serverName: m.name, tokens: Math.max(20, Math.ceil(JSON.stringify(t).length / 4)), isLoaded: m.status === 'connected' })),
+        )
         return {
+          model: ctx.target.model,
           categories: [
-            { name: 'System prompt', tokens: ctx.systemTokens, color: '#7a88a8' },
-            { name: 'System tools', tokens: ctx.systemToolsTokens + ctx.skillsTokens, color: '#9c7ce8' },
-            { name: 'MCP tools', tokens: ctx.mcpToolsTokens, color: '#4ea1e8' },
-            { name: 'Memory files', tokens: ctx.memoryTokens, color: '#d8a642' },
-            { name: 'Messages', tokens: ctx.messagesTokens, color: '#e57ca0' },
-            { name: 'Autocompact reserve', tokens: ctx.reserveTokens, color: '#3b4256' },
-            { name: 'Free space', tokens: Math.max(0, ctx.max - ctx.used - ctx.reserveTokens), color: '#2b3040' },
+            { id: 'system_prompt', name: 'System prompt', tokens: ctx.systemTokens, color: '#7a88a8', kind: 'used' as const },
+            { id: 'system_tools', name: 'System tools', tokens: ctx.systemToolsTokens, color: '#9c7ce8', kind: 'used' as const },
+            { id: 'skills', name: 'Skills', tokens: ctx.skillsTokens, color: '#c48de8', kind: 'used' as const },
+            { id: 'mcp_tools', name: 'MCP tools', tokens: ctx.mcpToolsTokens, color: '#4ea1e8', kind: 'used' as const },
+            { id: 'memory_files', name: 'Memory files', tokens: ctx.memoryTokens, color: '#d8a642', kind: 'used' as const },
+            { id: 'messages', name: 'Messages', tokens: ctx.messagesTokens, color: '#e57ca0', kind: 'used' as const },
+            { id: 'autocompact_buffer', name: 'Autocompact buffer', tokens: ctx.reserveTokens, color: '#3b4256', kind: 'buffer' as const },
+            { id: 'free_space', name: 'Free space', tokens: freeTokens, color: '#2b3040', kind: 'free' as const },
           ],
           totalTokens: ctx.used,
           maxTokens: ctx.max,
+          rawMaxTokens: ctx.max,
           percentage: ctx.max > 0 ? Math.min(100, Math.round((ctx.used / ctx.max) * 100)) : 0,
+          gridRows: [],
+          isAutoCompactEnabled: true,
+          memoryFiles: this.catalog.instructions.map((i) => ({
+            path: i.path,
+            type: /MEMORY\.md$/i.test(i.path) ? 'auto' : 'instruction',
+            tokens: Math.max(1, Math.ceil(i.content.length / 4)),
+          })),
+          mcpTools,
+          agents: this.catalog.agents.map((a) => ({
+            agentType: a.name,
+            source: a.source,
+            tokens: Math.max(1, Math.ceil((a.description.length + (a.prompt?.length ?? 0)) / 4)),
+          })),
+          skills: {
+            totalSkills: this.catalog.skills.length,
+            includedSkills: Math.min(60, this.catalog.skills.length),
+            tokens: ctx.skillsTokens,
+            skillFrontmatter: this.catalog.skills.slice(0, 60).map((s) => ({
+              name: s.name,
+              source: s.source,
+              tokens: Math.max(1, Math.ceil((s.name.length + s.description.length + 8) / 4)),
+            })),
+          },
         }
       }
       case 'updateSettings': {
@@ -947,6 +978,34 @@ export class WaifufySession implements SessionApi {
         if (line.startsWith('/compact')) {
           await this.runManualCompact(line.slice('/compact'.length).trim())
           return 'Compacted conversation.'
+        }
+        if (line.startsWith('/model')) {
+          const next = line.slice('/model'.length).trim()
+          if (!next) return `Current model: ${this.activePolicy().resolveTarget(this.settings).model}`
+          const prof = getModelProfile(next)
+          if (this.mode === 'casual') {
+            this.settings.harness.casual.model = next
+            if (prof.provider && prof.id !== 'unknown') this.settings.harness.casual.provider = prof.provider
+          } else {
+            this.settings.harness.work.model = next
+            if (prof.provider && prof.id !== 'unknown') this.settings.harness.work.provider = prof.provider
+          }
+          this.emitStats()
+          return `Switched ${this.mode} model to ${next}.`
+        }
+        if (line.startsWith('/effort')) {
+          const arg = line.slice('/effort'.length).trim().toLowerCase()
+          const cur = (this.mode === 'casual' ? this.settings.harness.casual.reasoningEffort : this.settings.harness.work.reasoningEffort) || 'medium'
+          if (!arg || arg === 'current') return `Current effort level: ${cur}`
+          if (this.mode === 'casual') this.settings.harness.casual.reasoningEffort = arg
+          else this.settings.harness.work.reasoningEffort = arg
+          return `Set reasoning effort to ${arg}.`
+        }
+        if (line.startsWith('/fast')) {
+          const arg = line.slice('/fast'.length).trim().toLowerCase()
+          const next = arg === 'on' ? true : arg === 'off' ? false : !this.settings.harness.work.fastMode
+          this.settings.harness.work.fastMode = next
+          return `Fast mode ${next ? 'enabled' : 'disabled'}.`
         }
         return `Handled natively on Waifufy Harness: ${line}`
       }

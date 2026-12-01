@@ -184,7 +184,7 @@ export function createPanels(
     ${limitRow('opus', ICONS.opus, 'Weekly · Opus')}
     <div class="grid3">
       ${chip('cost', 'Spent')}${chip('turns', 'Turns')}${chip('elapsed', 'Together')}
-      <div class="chip" title="Tokens in ↓ · out ↑"><div class="k">Tokens</div><div class="v"><span data-test="stat-tokens-in">—</span> ↓ <span data-test="stat-tokens-out">—</span> ↑</div></div>
+      <div class="chip chip-tokens" title="Tokens in ↓ · out ↑"><div class="k">Tokens</div><div class="v"><span class="tok-row"><span data-test="stat-tokens-in">—</span> ↓</span><span class="tok-row"><span data-test="stat-tokens-out">—</span> ↑</span></div></div>
       ${chip('cache', 'Cache hit')}${chip('lines', 'Lines')}
       <span hidden data-test="stat-api"></span>
     </div>
@@ -241,7 +241,7 @@ export function createPanels(
 
   function limit(id: string, l?: Limit) {
     const row = q(left, `.stat.${id}`)
-    if (id === 'opus') row.hidden = !l
+    row.hidden = !l
     const pct = l ? Math.min(100, Math.max(0, l.pct)) : 0
     const resets = l?.resetsAt ? resetsIn(l.resetsAt < EPOCH_MS_THRESHOLD ? l.resetsAt * 1000 : l.resetsAt) : ''
     stat(id).textContent = l ? `${Math.round(pct)}%${resets ? ` · ${resets.replace(/^resets in /, '')}` : ''}` : '—'

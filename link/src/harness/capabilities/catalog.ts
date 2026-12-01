@@ -371,7 +371,8 @@ export function catalogToCommands(catalog: CapabilityCatalog): Command[] {
   for (const s of catalog.skills) {
     if (seen.has(s.name.toLowerCase())) continue
     seen.add(s.name.toLowerCase())
-    out.push({ name: s.name, description: s.description, argumentHint: '[args]', builtin: false })
+    const desc = /\([^()]+\)\s*$/.test(s.description) ? s.description : `${s.description} (${s.source})`
+    out.push({ name: s.name, description: desc, argumentHint: '[args]', builtin: false })
   }
   return out
 }

@@ -69,7 +69,7 @@ export type AppCommand = {
 }
 
 export const APP_COMMANDS: AppCommand[] = [
-  { name: 'model', aliases: [], hint: '[model]', describe: () => 'Set the AI model for Claude Code', run: modelCommand },
+  { name: 'model', aliases: [], hint: '[model]', describe: () => 'Switch AI model', run: modelCommand },
   { name: 'effort', aliases: [], hint: '[low|medium|high|xhigh|max|auto]', describe: () => 'Set effort level for model usage', run: modelCommand },
   { name: 'fast', aliases: [], hint: '[on|off]', describe: () => 'Toggle fast mode', run: modelCommand },
   { name: 'clear', aliases: ['reset', 'new'], hint: '', describe: () => 'Fresh session in this folder (the old one stays in Load)' },
