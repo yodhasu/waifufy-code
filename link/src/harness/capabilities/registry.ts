@@ -2,9 +2,15 @@ import type { BgTask, Question, SessionEvent, Settings } from '../../protocol.ts
 import type { ProviderToolDef } from '../providers/types.ts'
 import type { ReadFileState, SnapshotData } from './file-state.ts'
 
+export type ToolImageBlock = {
+  mediaType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'
+  data: string
+}
+
 export type ToolResult = {
   output: string
   isError?: boolean
+  images?: ToolImageBlock[]
   metadata?: Record<string, unknown>
 }
 

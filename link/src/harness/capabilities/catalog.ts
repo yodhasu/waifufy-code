@@ -184,16 +184,33 @@ function expandAtImports(filePath: string, content: string, cwd: string, visited
   })
 }
 
+const CLAUDE_MEMORY_MAX_LINES = 200
+
+function claudeProjectMemoryFile(dir: string): string {
+  const slug = resolve(dir).replace(/[^a-zA-Z0-9]/g, '-')
+  return join(claudeDir(), 'projects', slug, 'memory', 'MEMORY.md')
+}
+
+function readCappedMemory(filePath: string): string {
+  const raw = readFileSync(filePath, 'utf8').trim()
+  if (!raw) return ''
+  const lines = raw.split(/\r?\n/)
+  const clipped = lines.length > CLAUDE_MEMORY_MAX_LINES
+    ? `${lines.slice(0, CLAUDE_MEMORY_MAX_LINES).join('\n')}\n\n[... truncated at ${CLAUDE_MEMORY_MAX_LINES} lines; read ${filePath} directly for the rest]`
+    : raw
+  return `> Inherited Claude Code auto-memory (topic files live in \`${dirname(filePath)}\` and can be opened with Read).\n\n${clipped}`
+}
+
 export function loadInstructionsForCwd(cwd: string): DiscoveredInstruction[] {
   const out: DiscoveredInstruction[] = []
   const seen = new Set<string>()
-  const addFile = (p: string) => {
+  const addFile = (p: string, isClaudeMemory = false) => {
     const abs = resolve(p)
     if (seen.has(abs) || isDreamsPath(abs, cwd) || !existsSync(abs)) return
     seen.add(abs)
     try {
-      const raw = readFileSync(abs, 'utf8').trim()
-      if (raw) out.push({ path: abs, content: expandAtImports(abs, raw, cwd) })
+      const content = isClaudeMemory ? readCappedMemory(abs) : readFileSync(abs, 'utf8').trim()
+      if (content) out.push({ path: abs, content: isClaudeMemory ? content : expandAtImports(abs, content, cwd) })
     } catch {
       // ignore
     }
@@ -215,6 +232,7 @@ export function loadInstructionsForCwd(cwd: string): DiscoveredInstruction[] {
     addFile(join(d, 'AGENTS.md'))
     addFile(join(d, 'CLAUDE.md'))
     addFile(join(d, 'CLAUDE.local.md'))
+    addFile(claudeProjectMemoryFile(d), true)
   }
 
   return out
@@ -234,7 +252,46 @@ export function discoverNestedInstructions(touchedDir: string, cwd: string, alre
       // ignore
     }
   }
+  const memPath = claudeProjectMemoryFile(abs)
+  if (!alreadyLoaded.has(memPath) && !isDreamsPath(memPath, cwd) && existsSync(memPath)) {
+    alreadyLoaded.add(memPath)
+    try {
+      const content = readCappedMemory(memPath)
+      if (content) out.push({ path: memPath, content })
+    } catch {
+      // ignore
+    }
+  }
   return out
+}
+
+export function discoverNestedSkills(touchedDir: string, cwd: string, existing: DiscoveredSkill[]): DiscoveredSkill[] {
+  const seen = new Set(existing.map((s) => s.name.toLowerCase()))
+  const added: DiscoveredSkill[] = []
+  const root = resolve(cwd)
+  let cur = resolve(touchedDir)
+  // Walk up from touchedDir to cwd (exclusive of cwd, which was scanned at startup)
+  while (cur.length > root.length && cur.toLowerCase().startsWith(root.toLowerCase())) {
+    scanSkillsDir(join(cur, '.claude', 'skills'), 'project', cwd, seen, added)
+    scanSkillsDir(join(cur, '.agents', 'skills'), 'project', cwd, seen, added)
+    const parent = dirname(cur)
+    if (parent === cur) break
+    cur = parent
+  }
+  return added
+}
+
+function scanGeminiPluginSkills(cwd: string, seen: Set<string>, out: DiscoveredSkill[]): void {
+  const pluginsDir = join(homedir(), '.gemini', 'config', 'plugins')
+  if (!existsSync(pluginsDir)) return
+  try {
+    for (const ent of readdirSync(pluginsDir, { withFileTypes: true })) {
+      if (!ent.isDirectory()) continue
+      scanSkillsDir(join(pluginsDir, ent.name, 'skills'), 'user', cwd, seen, out)
+    }
+  } catch {
+    // ignore
+  }
 }
 
 export async function discoverCapabilities(cwd: string, mods?: Mods): Promise<CapabilityCatalog> {
@@ -247,6 +304,7 @@ export async function discoverCapabilities(cwd: string, mods?: Mods): Promise<Ca
 
   // 1. Project skills, commands, agents
   scanSkillsDir(join(cwd, '.claude', 'skills'), 'project', cwd, skillSeen, skills)
+  scanSkillsDir(join(cwd, '.agents', 'skills'), 'project', cwd, skillSeen, skills)
   scanCommandsDir(join(cwd, '.claude', 'commands'), 'project', cwd, cmdSeen, commands)
   scanAgentsDir(join(cwd, '.claude', 'agents'), 'project', cwd, agentSeen, agents)
 
@@ -254,6 +312,7 @@ export async function discoverCapabilities(cwd: string, mods?: Mods): Promise<Ca
   const cDir = claudeDir()
   scanSkillsDir(join(cDir, 'skills'), 'user', cwd, skillSeen, skills)
   scanSkillsDir(join(homedir(), '.gemini', 'config', 'skills'), 'user', cwd, skillSeen, skills)
+  scanGeminiPluginSkills(cwd, skillSeen, skills)
   scanSkillsDir(join(homedir(), '.agents', 'skills'), 'user', cwd, skillSeen, skills)
   scanCommandsDir(join(cDir, 'commands'), 'user', cwd, cmdSeen, commands)
   scanAgentsDir(join(cDir, 'agents'), 'user', cwd, agentSeen, agents)

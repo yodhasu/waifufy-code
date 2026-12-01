@@ -310,10 +310,9 @@ export function listModelChoices(provider?: ProviderKind): ModelChoice[] {
 export function estimateCostUsd(profile: ModelProfile, usage: ProviderUsage): number {
   const p = profile.pricing
   if (!p) return 0
-  const uncachedInput = Math.max(0, usage.inputTokens - usage.cacheReadTokens)
   const cachedCost = (usage.cacheReadTokens / 1_000_000) * (p.cachedInputPerM ?? p.inputPerM)
   const writeCost = (usage.cacheWriteTokens / 1_000_000) * (p.cacheWritePerM ?? p.inputPerM)
-  const inCost = (uncachedInput / 1_000_000) * p.inputPerM
+  const inCost = (usage.inputTokens / 1_000_000) * p.inputPerM
   const outCost = (usage.outputTokens / 1_000_000) * p.outputPerM
   return inCost + cachedCost + writeCost + outCost
 }

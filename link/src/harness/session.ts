@@ -26,6 +26,7 @@ import {
   catalogToCommands,
   discoverCapabilities,
   discoverNestedInstructions,
+  discoverNestedSkills,
   type CapabilityCatalog,
   type DiscoveredInstruction,
 } from './capabilities/catalog.ts'
@@ -234,10 +235,81 @@ export class WaifufySession implements SessionApi {
     return this.mode === 'casual' ? this.casualPolicy : this.workPolicy
   }
 
-  private emitStats(): void {
+  private estimateContextBreakdown() {
     const target = this.activePolicy().resolveTarget(this.settings)
     const profile = getModelProfile(target.model, target.provider)
-    const contextUsed = estimateMessagesTokens(this.messages)
+    const tok = (s: string) => (s ? Math.ceil(s.length / 4) : 0)
+
+    const sysPrompt = buildSystemPrompt({
+      mode: this.mode,
+      settings: this.settings,
+      engine: 'waifufy',
+      provider: target.provider,
+      model: target.model,
+      cwd: this.cwd,
+      catalog: { ...this.catalog, instructions: [], skills: [] },
+      overlays: { prompts: [], recipes: [], skills: [], rules: [], warnings: [] },
+      tune: this.memory.tune(),
+      notes: this.memory.notes(),
+    })
+    const systemTokens = tok(sysPrompt.staticPrefix)
+
+    const memoryChars =
+      this.catalog.instructions.reduce((n, i) => n + i.path.length + i.content.length + 32, 0) +
+      JSON.stringify(this.memory.notes()).length +
+      JSON.stringify(this.memory.tune()).length
+    const memoryTokens = Math.ceil(memoryChars / 4)
+
+    const skillsTokens = this.catalog.skills.length
+      ? Math.ceil(
+          this.catalog.skills
+            .slice(0, 60)
+            .reduce((n, s) => n + s.name.length + s.description.length + 8, 64) / 4,
+        )
+      : 0
+
+    const policy = this.activePolicy()
+    const allTools = this.registry.toProviderDefs((t) => policy.allowTool(t, this.settings))
+    let systemToolsChars = 0
+    let mcpToolsChars = 0
+    for (const t of allTools) {
+      const sz = JSON.stringify(t).length
+      if (t.name.startsWith('mcp_')) mcpToolsChars += sz
+      else systemToolsChars += sz
+    }
+    const systemToolsTokens = Math.ceil(systemToolsChars / 4)
+    const mcpToolsTokens = Math.ceil(mcpToolsChars / 4)
+    const messagesTokens = estimateMessagesTokens(this.messages)
+    const reserveTokens = Math.min(33_000, Math.round(profile.maxTokens * 0.1))
+
+    const parts: { id: string; tokens: number; kind: 'used' | 'buffer' }[] = []
+    if (systemTokens > 0) parts.push({ id: 'system_prompt', tokens: systemTokens, kind: 'used' })
+    if (systemToolsTokens > 0) parts.push({ id: 'system_tools', tokens: systemToolsTokens, kind: 'used' })
+    if (skillsTokens > 0) parts.push({ id: 'skills', tokens: skillsTokens, kind: 'used' })
+    if (mcpToolsTokens > 0) parts.push({ id: 'mcp_tools', tokens: mcpToolsTokens, kind: 'used' })
+    if (memoryTokens > 0) parts.push({ id: 'memory_files', tokens: memoryTokens, kind: 'used' })
+    if (messagesTokens > 0) parts.push({ id: 'messages', tokens: messagesTokens, kind: 'used' })
+    if (reserveTokens > 0) parts.push({ id: 'autocompact_buffer', tokens: reserveTokens, kind: 'buffer' })
+
+    const used = systemTokens + systemToolsTokens + skillsTokens + mcpToolsTokens + memoryTokens + messagesTokens
+    return {
+      target,
+      profile,
+      used,
+      max: profile.maxTokens,
+      parts,
+      systemTokens,
+      systemToolsTokens,
+      skillsTokens,
+      mcpToolsTokens,
+      memoryTokens,
+      messagesTokens,
+      reserveTokens,
+    }
+  }
+
+  private emitStats(): void {
+    const ctx = this.estimateContextBreakdown()
     this.emit({
       t: 'stats',
       stats: {
@@ -249,12 +321,12 @@ export class WaifufySession implements SessionApi {
         cacheRead: this.totalUsage.cacheReadTokens,
         cacheWrite: this.totalUsage.cacheWriteTokens,
         context: {
-          used: contextUsed,
-          max: profile.maxTokens,
-          parts: [{ id: 'messages', tokens: contextUsed, kind: 'used' }],
+          used: ctx.used,
+          max: ctx.max,
+          parts: ctx.parts,
         },
         limits: {},
-        model: target.model,
+        model: ctx.target.model,
       },
     })
   }
@@ -324,14 +396,14 @@ export class WaifufySession implements SessionApi {
   }
 
   private expandSlashCommand(text: string): string {
-    if (!text.startsWith('/')) return text
-    const parts = text.slice(1).trim().split(/\s+/)
-    const name = parts[0]?.toLowerCase() ?? ''
-    const args = parts.slice(1).join(' ')
+    const m = /^\/(\S+)\s*([\s\S]*)$/.exec(text.trim())
+    if (!m) return text
+    const name = m[1].toLowerCase()
+    const args = m[2].trim()
     const cmd = this.catalog.commands.find((c) => c.name.toLowerCase() === name)
-    if (cmd) return `${cmd.content}${args ? `\n\nArguments: ${args}` : ''}`
+    if (cmd) return `${cmd.content}${args ? `\n\nArguments:\n${args}` : ''}`
     const skill = this.catalog.skills.find((s) => s.name.toLowerCase() === name)
-    if (skill) return `Use skill "${skill.name}" (load it with load_skill if needed).\n\n${skill.content}${args ? `\n\nUser request: ${args}` : ''}`
+    if (skill) return `Use skill "${skill.name}" (load it with load_skill if needed).\n\n${skill.content}${args ? `\n\nUser request:\n${args}` : ''}`
     return text
   }
 
@@ -386,8 +458,6 @@ export class WaifufySession implements SessionApi {
         overlays,
         tune: this.memory.tune(),
         notes: this.memory.notes(),
-        nestedInstructions: this.nestedInstructions,
-        dynamicNote: this.mode === 'work' ? dynamicNote : undefined,
       })
 
       await this.writer.append({
@@ -399,7 +469,21 @@ export class WaifufySession implements SessionApi {
         ...(images.length ? { images } : {}),
       })
 
-      const userTextForModel = this.mode === 'casual' ? `${dynamicNote}${expanded}` : expanded
+      // Keep system prompt strictly static for prompt-cache hit rates; attach per-turn dynamic
+      // context (recalled memories, mood tone, nested directory instructions) to the latest user turn.
+      const pendingNested = this.mode === 'work' && this.nestedInstructions.length
+        ? this.nestedInstructions
+            .splice(0, this.nestedInstructions.length)
+            .map((i) => `### Directory Instructions (${i.path})\n\n${i.content}`)
+            .join('\n\n')
+        : ''
+      const workDynamic = [dynamicNote, pendingNested].filter(Boolean).join('\n\n')
+      const userTextForModel =
+        this.mode === 'casual'
+          ? `${dynamicNote}${expanded}`
+          : workDynamic
+            ? `<context>\n${workDynamic}\n</context>\n\n${expanded}`
+            : expanded
       const userBlocks: CanonicalMessage['content'] = [
         ...images.map((i) => ({ type: 'image' as const, mediaType: i.mediaType, data: i.data })),
         { type: 'text', text: userTextForModel },
@@ -409,11 +493,11 @@ export class WaifufySession implements SessionApi {
       const tagParser = new TagParser(
         (delta) => this.emit({ t: 'text', delta }),
         (emotion) => this.emit({ t: 'face', emotion }),
-        (ja) => this.emit({ t: 'voice', text: ja }),
         (tag) => {
           const d = AFFECTION_TAGS[tag as keyof typeof AFFECTION_TAGS]
           if (d) this.emit({ t: 'affection', delta: d })
         },
+        (ja) => this.emit({ t: 'voice', text: ja }),
         (offer) => {
           if (offer === 'casual?' && this.mode === 'work') this.emit({ t: 'offer_mode', mode: 'casual' })
         },
@@ -444,6 +528,8 @@ export class WaifufySession implements SessionApi {
         onDirectoryTouched: (dir) => {
           const found = discoverNestedInstructions(dir, this.cwd, this.loadedNestedPaths)
           if (found.length) this.nestedInstructions.push(...found)
+          const nestedSkills = discoverNestedSkills(dir, this.cwd, this.catalog.skills)
+          if (nestedSkills.length) this.catalog.skills.push(...nestedSkills)
         },
         askPermission: async (toolName, input, reason) => {
           const decision = this.permissions.evaluate(toolName, input, false)
@@ -808,17 +894,20 @@ export class WaifufySession implements SessionApi {
           cacheReadTokens: this.totalUsage.cacheReadTokens,
         }
       case 'getContextUsage': {
-        const t = this.activePolicy().resolveTarget(this.settings)
-        const p = getModelProfile(t.model, t.provider)
-        const msgTokens = estimateMessagesTokens(this.messages)
+        const ctx = this.estimateContextBreakdown()
         return {
           categories: [
-            { name: 'Messages', tokens: msgTokens, color: '#5b8de0' },
-            { name: 'Free space', tokens: Math.max(0, p.maxTokens - msgTokens), color: '#2b3040' },
+            { name: 'System prompt', tokens: ctx.systemTokens, color: '#7a88a8' },
+            { name: 'System tools', tokens: ctx.systemToolsTokens + ctx.skillsTokens, color: '#9c7ce8' },
+            { name: 'MCP tools', tokens: ctx.mcpToolsTokens, color: '#4ea1e8' },
+            { name: 'Memory files', tokens: ctx.memoryTokens, color: '#d8a642' },
+            { name: 'Messages', tokens: ctx.messagesTokens, color: '#e57ca0' },
+            { name: 'Autocompact reserve', tokens: ctx.reserveTokens, color: '#3b4256' },
+            { name: 'Free space', tokens: Math.max(0, ctx.max - ctx.used - ctx.reserveTokens), color: '#2b3040' },
           ],
-          totalTokens: msgTokens,
-          maxTokens: p.maxTokens,
-          percentage: p.maxTokens > 0 ? Math.min(100, Math.round((msgTokens / p.maxTokens) * 100)) : 0,
+          totalTokens: ctx.used,
+          maxTokens: ctx.max,
+          percentage: ctx.max > 0 ? Math.min(100, Math.round((ctx.used / ctx.max) * 100)) : 0,
         }
       }
       case 'updateSettings': {

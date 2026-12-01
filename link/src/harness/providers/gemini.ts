@@ -134,10 +134,12 @@ export class GeminiAdapter implements ProviderAdapter {
       }
 
       if (chunk.usageMetadata) {
+        const rawInput = chunk.usageMetadata.promptTokenCount ?? 0
+        const cacheRead = chunk.usageMetadata.cachedContentTokenCount ?? 0
         latestUsage = {
-          inputTokens: chunk.usageMetadata.promptTokenCount ?? 0,
+          inputTokens: Math.max(0, rawInput - cacheRead),
           outputTokens: chunk.usageMetadata.candidatesTokenCount ?? 0,
-          cacheReadTokens: chunk.usageMetadata.cachedContentTokenCount ?? 0,
+          cacheReadTokens: cacheRead,
           cacheWriteTokens: 0,
         }
       }

@@ -58,11 +58,18 @@ export function buildSystemPrompt(opts: {
 
   // Compact skills index (both modes, loaded on demand via load_skill)
   if (opts.catalog.skills.length) {
-    const lines = opts.catalog.skills
-      .slice(0, 60)
-      .map((s) => `- \`${s.name}\`: ${s.description}`)
-      .join('\n')
-    staticParts.push(`## Available Skills (call load_skill(name) to load)\n\n${lines}`)
+    // Prioritize project/mod/overlay skills first so local skills are never crowded out by user skills
+    const priorityOrder: Record<string, number> = { project: 0, mod: 1, overlay: 2, user: 3 }
+    const ordered = [...opts.catalog.skills].sort(
+      (a, b) => (priorityOrder[a.source] ?? 9) - (priorityOrder[b.source] ?? 9),
+    )
+    const shown = ordered.slice(0, 60)
+    const lines = shown.map((s) => `- \`${s.name}\`: ${s.description}`).join('\n')
+    const overflow =
+      ordered.length > shown.length
+        ? `\n\n_(+${ordered.length - shown.length} more installed skills not listed here — call \`load_skill({ query: "keyword" })\` to search all ${ordered.length} skills by name or topic.)_`
+        : ''
+    staticParts.push(`## Available Skills (call load_skill(name) to load, or load_skill({ query }) to search)\n\n${lines}${overflow}`)
   }
 
   // Live Dreaming/Sleep runtime overlays (prompts & recipes)

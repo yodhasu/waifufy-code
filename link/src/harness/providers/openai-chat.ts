@@ -168,10 +168,12 @@ export class OpenAiChatAdapter implements ProviderAdapter {
       }
 
       if (chunk.usage) {
+        const rawInput = chunk.usage.prompt_tokens ?? 0
+        const cacheRead = chunk.usage.prompt_tokens_details?.cached_tokens ?? 0
         const usage: ProviderUsage = {
-          inputTokens: chunk.usage.prompt_tokens ?? 0,
+          inputTokens: Math.max(0, rawInput - cacheRead),
           outputTokens: chunk.usage.completion_tokens ?? 0,
-          cacheReadTokens: chunk.usage.prompt_tokens_details?.cached_tokens ?? 0,
+          cacheReadTokens: cacheRead,
           cacheWriteTokens: 0,
         }
         yield { t: 'usage', usage }

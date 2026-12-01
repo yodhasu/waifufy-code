@@ -58,7 +58,7 @@ describe('M1 harness providers & catalog', () => {
     const choices = listModelChoices('openai-responses')
     assert.ok(choices.some((c) => c.value === 'gpt-6-luna' && c.supportsFastMode === true))
 
-    const cost = estimateCostUsd(luna, { inputTokens: 1_000_000, outputTokens: 100_000, cacheReadTokens: 200_000, cacheWriteTokens: 0 })
+    const cost = estimateCostUsd(luna, { inputTokens: 800_000, outputTokens: 100_000, cacheReadTokens: 200_000, cacheWriteTokens: 0 })
     assert.ok(cost > 3 && cost < 4)
   })
 

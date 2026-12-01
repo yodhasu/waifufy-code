@@ -101,10 +101,11 @@ export class OpenAiResponsesAdapter implements ProviderAdapter {
     const effort = req.reasoningEffort?.trim()
     const body: Record<string, unknown> = {
       model: req.model,
-      instructions: req.system.full,
+      instructions: req.system.staticPrefix || req.system.full,
       input,
       stream: true,
       store: false,
+      ...(req.promptCacheKey && !useCodexBackend ? { prompt_cache_key: req.promptCacheKey } : {}),
       ...(tools.length > 0 ? { tools } : {}),
       ...(req.maxOutputTokens && !useCodexBackend ? { max_output_tokens: req.maxOutputTokens } : {}),
       ...(effort && effort !== 'none' && effort !== 'auto' ? { reasoning: { effort } } : {}),
@@ -231,10 +232,12 @@ export class OpenAiResponsesAdapter implements ProviderAdapter {
         const u = resp.usage as Record<string, unknown> | undefined
         if (u) {
           const details = u.input_tokens_details as Record<string, unknown> | undefined
+          const rawInput = typeof u.input_tokens === 'number' ? u.input_tokens : 0
+          const cacheRead = typeof details?.cached_tokens === 'number' ? details.cached_tokens : 0
           latestUsage = {
-            inputTokens: typeof u.input_tokens === 'number' ? u.input_tokens : 0,
+            inputTokens: Math.max(0, rawInput - cacheRead),
             outputTokens: typeof u.output_tokens === 'number' ? u.output_tokens : 0,
-            cacheReadTokens: typeof details?.cached_tokens === 'number' ? details.cached_tokens : 0,
+            cacheReadTokens: cacheRead,
             cacheWriteTokens: 0,
           }
           yield { t: 'usage', usage: latestUsage }

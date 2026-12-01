@@ -225,6 +225,7 @@ export async function runTurnLoop(opts: LoopTurnInput): Promise<LoopTurnResult> 
             reasoningEffort: target.reasoningEffort,
             fastMode: target.fastMode,
             webSearch: opts.policy.enableWebSearch && target.webSearch !== false && profile.supportsWebSearch,
+            promptCacheKey: opts.sessionId,
           },
           opts.signal,
         )) {
@@ -380,6 +381,9 @@ export async function runTurnLoop(opts: LoopTurnInput): Promise<LoopTurnResult> 
         await persist(trRec)
         for (const extra of o.additionalContext) {
           resultBlocks.push({ type: 'text', text: `<hook-context>\n${extra}\n</hook-context>` })
+        }
+        for (const img of o.images ?? []) {
+          resultBlocks.push({ type: 'image', mediaType: img.mediaType, data: img.data })
         }
       }
 

@@ -171,25 +171,62 @@ export function createLoadSkillTool(getSkills: () => DiscoveredSkill[]): Harness
   return {
     name: 'load_skill',
     aliases: ['Skill'],
-    description: 'Load the full instructions of an installed skill by name.',
+    description:
+      'Load the full instructions of an installed skill by exact name, OR search all installed skills by keyword using query.',
     inputSchema: {
       type: 'object',
       properties: {
-        name: { type: 'string', description: 'Skill name from the available skills index.' },
+        name: { type: 'string', description: 'Exact skill name to load.' },
+        query: { type: 'string', description: 'Keyword/topic query to search across all installed skills (names, descriptions, and bodies).' },
       },
-      required: ['name'],
     },
     isConcurrencySafe: () => true,
     isReadOnly: () => true,
     isDestructive: () => false,
     async run(input): Promise<ToolResult> {
       const name = typeof input.name === 'string' ? input.name.trim() : ''
-      if (!name) return { output: 'name is required.', isError: true }
+      const query = typeof input.query === 'string' ? input.query.trim() : ''
       const skills = getSkills()
+
+      if (query && !name) {
+        const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
+        const scored = skills
+          .map((s) => {
+            const nl = s.name.toLowerCase()
+            const dl = s.description.toLowerCase()
+            const bl = s.content.toLowerCase()
+            let score = 0
+            for (const t of terms) {
+              if (nl === t) score += 20
+              else if (nl.includes(t)) score += 10
+              if (dl.includes(t)) score += 4
+              if (bl.includes(t)) score += 1
+            }
+            return { s, score }
+          })
+          .filter((x) => x.score > 0)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 20)
+
+        if (!scored.length) {
+          return { output: `No skills matched "${query}" across ${skills.length} installed skills.` }
+        }
+        const lines = scored.map(({ s }) => `- \`${s.name}\` (${s.source}): ${s.description}\n  Path: ${s.path}`).join('\n')
+        return { output: `Matched ${scored.length} of ${skills.length} installed skills for "${query}":\n\n${lines}` }
+      }
+
+      if (!name) return { output: 'Provide either name (to load a skill) or query (to search installed skills).', isError: true }
       const hit = skills.find((s) => s.name.toLowerCase() === name.toLowerCase())
       if (!hit) {
-        const names = skills.map((s) => s.name).slice(0, 30).join(', ')
-        return { output: `Skill "${name}" not found. Available: ${names || '(none)'}`, isError: true }
+        const lower = name.toLowerCase()
+        const suggestions = skills
+          .filter((s) => s.name.toLowerCase().includes(lower) || s.description.toLowerCase().includes(lower))
+          .slice(0, 8)
+          .map((s) => s.name)
+        const preview = skills.slice(0, 30).map((s) => s.name).join(', ')
+        const extra = skills.length > 30 ? ` … (+${skills.length - 30} more; call load_skill({ query: "..." }) to search all ${skills.length})` : ''
+        const sugLine = suggestions.length ? `\nClosest matches: ${suggestions.join(', ')}` : ''
+        return { output: `Skill "${name}" not found.${sugLine}\nAvailable: ${preview || '(none)'}${extra}`, isError: true }
       }
       return { output: `# Skill: ${hit.name} (${hit.source})\nPath: ${hit.path}\n\n${hit.content}` }
     },

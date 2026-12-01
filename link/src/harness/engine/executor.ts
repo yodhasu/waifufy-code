@@ -2,7 +2,7 @@ import { clip, describeTool, toolLabel } from '../../tools.ts'
 import type { HookEntry } from '../capabilities/hooks.ts'
 import { runHooks } from '../capabilities/hooks.ts'
 import type { PermissionGate } from '../capabilities/permissions.ts'
-import type { HarnessTool, ToolContext, ToolRegistry, ToolResult } from '../capabilities/registry.ts'
+import type { HarnessTool, ToolContext, ToolImageBlock, ToolRegistry, ToolResult } from '../capabilities/registry.ts'
 import type { ToolTrace } from '../store/traces.ts'
 
 export type QueuedToolCall = {
@@ -19,6 +19,7 @@ export type ExecutedToolOutcome = {
   input: Record<string, unknown>
   output: string
   isError: boolean
+  images?: ToolImageBlock[]
   offloadedPath?: string
   trace: ToolTrace
   additionalContext: string[]
@@ -148,6 +149,7 @@ export class StreamingToolExecutor {
         input: call.input,
         output: res.output,
         isError,
+        ...(res.images?.length ? { images: res.images } : {}),
         ...(offloadedPath ? { offloadedPath } : {}),
         additionalContext,
         trace: {

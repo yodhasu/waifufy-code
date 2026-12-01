@@ -98,7 +98,23 @@ export function createReadTool(): HarnessTool {
 
       const ext = extname(abs).toLowerCase()
       if (IMAGE_EXTS.has(ext)) {
-        return { output: `Image file: ${abs} (${st.size} bytes, ${ext}).` }
+        const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+        if (st.size > MAX_IMAGE_BYTES) {
+          return { output: `Image file too large to inline: ${abs} (${st.size} bytes, max 5 MB).`, isError: true }
+        }
+        const mediaMap: Record<string, 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'> = {
+          '.png': 'image/png',
+          '.jpg': 'image/jpeg',
+          '.jpeg': 'image/jpeg',
+          '.gif': 'image/gif',
+          '.webp': 'image/webp',
+        }
+        const buf = await readFile(abs)
+        const mediaType = mediaMap[ext] ?? 'image/png'
+        return {
+          output: `Loaded image ${abs} (${st.size} bytes, ${mediaType}).`,
+          images: [{ mediaType, data: buf.toString('base64') }],
+        }
       }
 
       const offset = typeof input.offset === 'number' && input.offset >= 1 ? Math.floor(input.offset) : 1

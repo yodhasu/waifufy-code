@@ -733,7 +733,8 @@ export function createInput(root: HTMLElement, host: InputHost): InputApi {
       ctx.link.send({ t: 'login' })
       return ctx.toast('Opening the Claude Code login… come back once you are signed in')
     }
-    host.submit(text, takeImages())
+    // Non-local slash commands (skills / prompt commands) go to the model, so include attached files too.
+    host.submit(withFiles(text), takeImages())
   }
 
   /** `how`: Enter, the CLI's send-now (Ctrl+Enter, Ctrl+X Ctrl+S), or its queue-submit (Ctrl+X Enter). */

@@ -76,10 +76,12 @@ export type ProviderRequest = {
   reasoningEffort?: string
   fastMode?: boolean
   webSearch?: boolean
+  promptCacheKey?: string
   extraHeaders?: Record<string, string>
 }
 
 export type ProviderUsage = {
+  /** Uncached input tokens (consistent with Anthropic & UI stats cache-hit denominator). */
   inputTokens: number
   outputTokens: number
   cacheReadTokens: number
