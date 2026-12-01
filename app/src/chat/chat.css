@@ -811,3 +811,16 @@ html[data-lowspec='1'] .chat .chatroom { display: flex; }
 .chat .chatroom .note { font-size: .62em; color: var(--text-soft); text-align: center; }
 .chat .chatroom .cr.error .note { color: var(--bad); }
 .chat .chatroom .note code { font-size: .95em; }
+
+/* ---------- Desktop Compact Mode (< 1120px width, e.g. half-screen split): collapsible side rails ---------- */
+.chat .compact-rails { display: none; }
+#stage[data-layout='compact'] .chat {
+  & .compact-rails { display: flex; position: absolute; top: 16px; left: 24px; right: 24px; z-index: 26;
+    justify-content: space-between; pointer-events: none; }
+  & .compact-rail-btn { pointer-events: auto; padding: 6px 14px; font-size: 13px; border-radius: 999px;
+    background: var(--panel); backdrop-filter: blur(10px); box-shadow: var(--panel-shadow); }
+  & .chat-left, & .chat-right { display: none; top: 62px; bottom: 20px; z-index: 25; width: 340px; }
+  &[data-drawer='left'] .chat-left { display: flex; left: 24px; }
+  &[data-drawer='right'] .chat-right { display: flex; right: 24px; }
+  & .chat-bottom { left: 24px; right: 24px; bottom: 18px; }
+}

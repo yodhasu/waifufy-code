@@ -1577,6 +1577,10 @@ export function chatScreen(): Screen {
       ctx.character.onHeadpat(onHeadpat)
       root.classList.add('chat')
       root.innerHTML = `
+        <div class="compact-rails">
+          <button type="button" class="btn compact-rail-btn" data-test="compact-status" title="Toggle Status panel">☰ Status</button>
+          <button type="button" class="btn compact-rail-btn" data-test="compact-actions" title="Toggle Quest & Actions panel">✦ Actions</button>
+        </div>
         <aside class="panel chat-left"></aside>
         <aside class="panel chat-right"></aside>
         <div class="chat-bottom">
@@ -1586,6 +1590,11 @@ export function chatScreen(): Screen {
         </div>
         <div class="chatroom" data-test="chatroom"></div>
         <div class="chat-ask"></div>`
+      const toggleDrawer = (side: 'left' | 'right') => {
+        root.dataset.drawer = root.dataset.drawer === side ? '' : side
+      }
+      root.querySelector<HTMLButtonElement>('[data-test="compact-status"]')!.onclick = () => toggleDrawer('left')
+      root.querySelector<HTMLButtonElement>('[data-test="compact-actions"]')!.onclick = () => toggleDrawer('right')
       ribbonEl = root.querySelector('.ribbon')!
       spinnerEl = root.querySelector('.spinner')!
       const dlgEl = root.querySelector<HTMLElement>('.dialogue')!

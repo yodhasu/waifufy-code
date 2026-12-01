@@ -297,3 +297,10 @@
 /* The strip scrolls: its edges fade, so tabs past them show there are more. */
 #stage:is([data-orient='portrait'], [data-device='phone']) .set-nav {
   mask-image: linear-gradient(90deg, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
+
+/* ---------- Desktop Compact Mode (< 1120px width): give form full width, hide right character preview ---------- */
+#stage[data-layout='compact'] .set-nav { left: 18px; width: 176px; }
+#stage[data-layout='compact'] .set-body { left: 206px; right: 18px; width: auto; }
+#stage[data-layout='compact'] .set-foot { left: 18px; right: 18px; width: auto; }
+#stage[data-layout='compact'] .set-preview { display: none; }
+#stage[data-layout='compact'] .set-cols { grid-template-columns: 1fr; }

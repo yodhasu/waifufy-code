@@ -40,14 +40,37 @@ function fit() {
   const tall = Math.round((STAGE_H * innerHeight) / innerWidth)
   const compact = portrait && tall < COMPACT_H
   const stage = document.getElementById('stage')!
-  // A phone held sideways (Theater) is wider than 16:9: the stage widens with it instead of leaving bars.
-  const wide = stage.dataset.device === 'phone' ? Math.max(STAGE_W, Math.round((STAGE_H * innerWidth) / innerHeight)) : STAGE_W
-  const [w, h] = portrait ? [STAGE_H, compact ? Math.max(COMPACT_MIN_H, tall) : Math.max(STAGE_W, tall)] : [wide, STAGE_H]
+  const isPhone = stage.dataset.device === 'phone'
+  const desktopCompact = !portrait && !isPhone && innerWidth < 1120
+
+  let w: number
+  let h: number
+  if (portrait) {
+    w = STAGE_H
+    h = compact ? Math.max(COMPACT_MIN_H, tall) : Math.max(STAGE_W, tall)
+  } else if (isPhone) {
+    w = Math.max(STAGE_W, Math.round((STAGE_H * innerWidth) / innerHeight))
+    h = STAGE_H
+  } else if (desktopCompact) {
+    w = 1040
+    h = Math.max(720, Math.min(1100, Math.round((w * innerHeight) / innerWidth)))
+  } else {
+    const ratio = innerWidth / innerHeight
+    if (ratio > STAGE_W / STAGE_H) {
+      w = Math.min(2048, Math.round(STAGE_H * ratio))
+      h = STAGE_H
+    } else {
+      w = STAGE_W
+      h = Math.min(1200, Math.round(STAGE_W / ratio))
+    }
+  }
+
   const s = Math.min(innerWidth / w, innerHeight / h)
-  stage.style.height = portrait ? `${h}px` : ''
-  stage.style.width = !portrait && wide !== STAGE_W ? `${w}px` : ''
+  stage.style.width = `${w}px`
+  stage.style.height = `${h}px`
   stage.dataset.orient = portrait ? 'portrait' : 'landscape'
   stage.dataset.compact = compact ? 'on' : ''
+  stage.dataset.layout = desktopCompact ? 'compact' : ''
   stage.style.transform = `translate(-50%, -50%) scale(${s})`
   stage.dataset.scale = String(s)
 }
