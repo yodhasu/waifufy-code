@@ -114,15 +114,20 @@ export function deviceName(userAgent = '') {
 
 /**
  * The addresses a phone can reach this computer at: private LAN ranges first, then Tailscale's (100.64/10, which
- * also works away from home), then anything else that isn't loopback.
+ * also works away from home), then anything else that isn't loopback. Addresses a phone can never reach are left
+ * out, so they don't crowd the real ones out of the few it remembers: link-local 169.254, Hyper-V and WSL switches
+ * (vEthernet), Bluetooth, and VirtualBox's host-only 192.168.56/24.
  */
 export function addresses(): string[] {
-  const all = Object.values(networkInterfaces()).flatMap((list) => list ?? []).filter((a) => a.family === 'IPv4' && !a.internal).map((a) => a.address)
+  const all = Object.entries(networkInterfaces())
+    .filter(([name]) => !/vEthernet|WSL|Bluetooth/i.test(name))
+    .flatMap(([, list]) => list ?? [])
+    .filter((a) => a.family === 'IPv4' && !a.internal && !/^(169\.254|192\.168\.56)\./.test(a.address))
+    .map((a) => a.address)
   const rank = (ip: string) => {
     if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)) return 0
     const [a, b] = ip.split('.').map(Number)
-    if (a === 100 && b! >= 64 && b! < 128) return 1
-    return /^169\.254\./.test(ip) ? 3 : 2
+    return a === 100 && b! >= 64 && b! < 128 ? 1 : 2
   }
   return [...new Set(all)].sort((x, y) => rank(x) - rank(y))
 }

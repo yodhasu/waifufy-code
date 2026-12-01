@@ -43,9 +43,12 @@ export async function connect(): Promise<Link> {
   // `device`: this phone keeps a device token of its own when it pairs with the code (the computer sends one).
   const url = (h: string) => `ws://${h}:${target.port}/?token=${encodeURIComponent(target.token)}${target.remote ? '&device' : ''}`
 
-  /** Remembers what worked first, then the rest, for the next time (and the next launch). */
+  /**
+   * Remembers what worked first, then what the computer reports now, then the older ones, for the next time (and the
+   * next launch). Fresh addresses go before old ones, so a full list never shuts out the computer's new network.
+   */
   function remember(first: string, more: string[] = []) {
-    target.hosts = [...new Set([first, ...target.hosts, ...more])].slice(0, MAX_HOSTS)
+    target.hosts = [...new Set([first, ...more, ...target.hosts])].slice(0, MAX_HOSTS)
     if (target.remote) savePairing({ hosts: target.hosts, port: target.port, token: target.token })
   }
 

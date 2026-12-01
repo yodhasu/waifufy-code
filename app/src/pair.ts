@@ -82,7 +82,8 @@ export function waitForComputer(hosts: string[], repair: () => void) {
       <h2>Waiting for your computer…</h2>
       <p class="pair-note">Trying <b data-hosts></b>. This phone stays paired and keeps trying on its own: it connects as soon as
         Waifufy Code on your computer is reachable, over your Wi-Fi or Tailscale.</p>
-      <p class="pair-note">Is Waifufy Code running there (it stays in the tray when you close its window), with phone access on?</p>
+      <p class="pair-note">Is Waifufy Code running there (it stays in the tray when you close its window), with phone access on?
+        On Android 17, also allow Waifufy Code to reach devices on your local network (App info → Permissions).</p>
       <p class="pair-error" data-test="pair-waiting-tries"></p>
       <button class="btn" type="button" data-act="repair" data-test="pair-again">Pair again</button>
     </div>`

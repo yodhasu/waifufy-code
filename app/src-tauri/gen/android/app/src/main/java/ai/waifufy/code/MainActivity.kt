@@ -2,6 +2,7 @@ package ai.waifufy.code
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
@@ -13,6 +14,8 @@ import android.view.WindowManager
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AlertDialog
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -30,6 +33,17 @@ class MainActivity : TauriActivity() {
     keepInsideSystemBars()
     preferSixtyHz()
     catchCrashes()
+    askLocalNetwork()
+  }
+
+  /**
+   * Android 17 blocks an app's connections to the local network (home Wi-Fi, the computer) until it is allowed, and
+   * the WebView enforces it too: without it the phone only ever waits for its computer. The page retries on its own,
+   * so it connects as soon as this is granted.
+   */
+  private fun askLocalNetwork() {
+    if (Build.VERSION.SDK_INT < 37 || ContextCompat.checkSelfPermission(this, LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED) return
+    ActivityCompat.requestPermissions(this, arrayOf(LOCAL_NETWORK), ASK_LOCAL_NETWORK)
   }
 
   /**
@@ -145,5 +159,7 @@ class MainActivity : TauriActivity() {
     val BACKDROP = Color.rgb(5, 7, 15)
     const val REPORT_SHOWN = 3500
     const val TARGET_HZ = 60f
+    const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
+    const val ASK_LOCAL_NETWORK = 7
   }
 }
