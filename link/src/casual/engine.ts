@@ -14,7 +14,7 @@ import type { Moment, Spoke } from './initiative.ts'
 import type { HeartBox } from './modes.ts'
 import type { Memory } from './memory.ts'
 import { casualSystem, contextNote, historyMessages, REPLY_MAX_TOKENS, type PoolEntry } from './prompt.ts'
-import { claudeProvider, mockCasual, pickProvider, type Provider, type ToolSpec, type Usage } from './providers.ts'
+import { casualProvider, claudeProvider, mockCasual, type Provider, type ToolSpec, type Usage } from './providers.ts'
 
 /** Her appraisal of the user's message: joy, sadness, anger, surprise, fear (-1 – 1), confidence, a work request. */
 export type Appraisal = { feel: number[]; confidence: number; work: boolean }
@@ -261,7 +261,7 @@ export class CasualEngine {
   }
 
   private provider(s: Settings): Provider {
-    return pickProvider(s.casual, { claudePath: this.o.claudePath, you: addressOf(s), name: this.name(s) })
+    return casualProvider(s, { claudePath: this.o.claudePath, you: addressOf(s), name: this.name(s) })
   }
 
   private name(s: Settings) {

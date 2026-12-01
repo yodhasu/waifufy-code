@@ -12,7 +12,7 @@ const H = await import('../../link/src/casual/heart.ts')
 const { openMemory, rank, words, overlap } = await import('../../link/src/casual/memory.ts')
 const P = await import('../../link/src/casual/prompt.ts')
 const { casualBlock, parseCasual } = await import('../../link/src/casual/block.ts')
-const { sse, claudeBlocks } = await import('../../link/src/casual/providers.ts')
+const { sse, claudeBlocks, casualProvider } = await import('../../link/src/casual/providers.ts')
 const { defaultSettings } = await import('../../link/src/settings.ts')
 const { loadContext, loadHistory } = await import('../../link/src/saves.ts')
 const { searchEntries, searchHistory } = await import('../../link/src/history-search.ts')
@@ -281,6 +281,16 @@ await test('Claude blocks keep older lines in stable chunks', () => {
   const b = claudeBlocks(msgs.slice(0, 19).concat([{ role: 'assistant', content: 'x' }, { role: 'user', content: 'y' }]), 'Master', 'Rem')
   eq(a[1].text, b[1].text, 'first chunk unchanged')
   eq(b.at(-1).text.trim(), 'y', 'newest last')
+})
+
+await test('casual chat follows the harness engine chosen in Settings', () => {
+  const s = defaultSettings()
+  s.harness.casual.model = 'harness-casual-model'
+  const ctx = { you: 'Master', name: 'Rem' }
+  s.harness.engine = 'waifufy'
+  eq(casualProvider(s, ctx).label, 'harness-casual-model', 'waifufy engine answers with its casual model')
+  s.harness.engine = 'claude'
+  ok(casualProvider(s, ctx).label !== 'harness-casual-model', 'claude engine keeps the casual provider')
 })
 
 console.log(failures ? `\n${failures} failed` : '\nall passed')

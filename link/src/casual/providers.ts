@@ -5,8 +5,13 @@
 import { tmpdir } from 'node:os'
 import { createSdkMcpServer, query, tool, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
-import { getProviderKeySync, migrateLegacyCasualKey, setProviderKey } from '../harness/providers/oauth.ts'
-import type { CasualSettings, Image } from '../protocol.ts'
+import { anthropicAdapter } from '../harness/providers/anthropic.ts'
+import { geminiAdapter } from '../harness/providers/gemini.ts'
+import { getProviderKey, getProviderKeySync, getValidChatGptToken, migrateLegacyCasualKey, setProviderKey } from '../harness/providers/oauth.ts'
+import { openAiChatAdapter } from '../harness/providers/openai-chat.ts'
+import { openAiResponsesAdapter } from '../harness/providers/openai-responses.ts'
+import { completeProviderTurn, type ProviderAdapter } from '../harness/providers/types.ts'
+import type { CasualSettings, Image, ProviderKind, Settings } from '../protocol.ts'
 import { childEnv } from '../shell.ts'
 
 export type ChatMsg = { role: 'user' | 'assistant'; content: string; images?: Image[] }
@@ -419,4 +424,83 @@ export function pickProvider(c: CasualSettings, o: { claudePath?: string; you: s
     }
   }
   return openaiProvider(c, key)
+}
+
+function adapterForKind(kind: ProviderKind): ProviderAdapter {
+  switch (kind) {
+    case 'openai-responses':
+      return openAiResponsesAdapter
+    case 'openai-chat':
+      return openAiChatAdapter
+    case 'anthropic':
+      return anthropicAdapter
+    case 'gemini':
+      return geminiAdapter
+  }
+}
+
+/** Her own harness's casual (or utility) model, used when Settings pick the waifufy engine. */
+export function harnessProvider(s: Settings): Provider {
+  const target = s.harness.utility.enabled ? s.harness.utility : s.harness.casual
+  const adapter = adapterForKind(target.provider)
+  const buildAuth = async () => {
+    const apiKey = (await getProviderKey(target.provider)) || (await getProviderKey('casual')) || undefined
+    const oauthToken =
+      !apiKey && target.provider === 'openai-responses' ? await getValidChatGptToken() : undefined
+    return { apiKey, oauthToken }
+  }
+  return {
+    label: target.model,
+    async chat(req) {
+      const { apiKey, oauthToken } = await buildAuth()
+      const res = await completeProviderTurn(
+        adapter,
+        {
+          model: target.model,
+          baseUrl: target.baseUrl,
+          apiKey,
+          oauthToken,
+          system: { staticPrefix: req.system, dynamicSuffix: '', full: req.system },
+          messages: req.messages.map((m) => ({
+            role: m.role,
+            content: [
+              ...(m.images ?? []).map((i) => ({ type: 'image' as const, mediaType: i.mediaType, data: i.data })),
+              { type: 'text' as const, text: m.content },
+            ],
+          })),
+          maxOutputTokens: req.maxTokens,
+        },
+        req.signal,
+      )
+      if (res.text) req.onText(res.text)
+      return {
+        input: res.usage.inputTokens,
+        cached: res.usage.cacheReadTokens,
+        output: res.usage.outputTokens,
+        calls: 1,
+      }
+    },
+    async complete(system, user, signal, maxTokens = 1500) {
+      const { apiKey, oauthToken } = await buildAuth()
+      const res = await completeProviderTurn(
+        adapter,
+        {
+          model: target.model,
+          baseUrl: target.baseUrl,
+          apiKey,
+          oauthToken,
+          system: { staticPrefix: system, dynamicSuffix: '', full: system },
+          messages: [{ role: 'user', content: [{ type: 'text', text: user }] }],
+          maxOutputTokens: maxTokens,
+        },
+        signal,
+      )
+      return res.text
+    },
+  }
+}
+
+/** Who answers a casual message: her own harness when Settings pick the waifufy engine, else the casual provider. */
+export function casualProvider(s: Settings, o: { claudePath?: string; you: string; name: string }): Provider {
+  return s.harness?.engine === 'waifufy' && !hasCasualKey() && !mockCasual() ? harnessProvider(s) : pickProvider(s.casual, o)
 }

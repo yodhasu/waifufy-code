@@ -3,18 +3,12 @@
 // Only below the threshold does a critic revise her style and examples, and the revision is kept only if it wins
 // a replay of real messages. Her character card, traits and feelings are never touched: only `Tune` can change.
 
-import { anthropicAdapter } from '../harness/providers/anthropic.ts'
-import { geminiAdapter } from '../harness/providers/gemini.ts'
-import { getProviderKey, getValidChatGptToken } from '../harness/providers/oauth.ts'
-import { openAiChatAdapter } from '../harness/providers/openai-chat.ts'
-import { openAiResponsesAdapter } from '../harness/providers/openai-responses.ts'
-import { completeProviderTurn, type ProviderAdapter } from '../harness/providers/types.ts'
-import { EMOTIONS, type ProviderKind, type Settings } from '../protocol.ts'
+import { EMOTIONS, type Settings } from '../protocol.ts'
 import { addressOf, defaultSettings } from '../settings.ts'
 import { FeelParser, stripForPool } from './engine.ts'
 import type { JournalEntry, Memory, Tune } from './memory.ts'
 import { casualSystem } from './prompt.ts'
-import { claudeProvider, hasCasualKey, mockCasual, pickProvider, type Provider } from './providers.ts'
+import { casualProvider, claudeProvider, harnessProvider, hasCasualKey, mockCasual, pickProvider, type Provider } from './providers.ts'
 
 /** Fewer new exchanges than this aren't worth a reflection. */
 const MIN_NEW = 6
@@ -26,80 +20,10 @@ const RUBRIC = ['character', 'natural', 'length', 'memory', 'attunement'] as con
 
 const running = new Set<string>()
 
-function adapterForKind(kind: ProviderKind): ProviderAdapter {
-  switch (kind) {
-    case 'openai-responses':
-      return openAiResponsesAdapter
-    case 'openai-chat':
-      return openAiChatAdapter
-    case 'anthropic':
-      return anthropicAdapter
-    case 'gemini':
-      return geminiAdapter
-  }
-}
-
-function harnessJudgeProvider(s: Settings): Provider {
-  const target = s.harness.utility.enabled ? s.harness.utility : s.harness.casual
-  const adapter = adapterForKind(target.provider)
-  const buildAuth = async () => {
-    const apiKey = (await getProviderKey(target.provider)) || (await getProviderKey('casual')) || undefined
-    const oauthToken =
-      !apiKey && target.provider === 'openai-responses' ? await getValidChatGptToken() : undefined
-    return { apiKey, oauthToken }
-  }
-  return {
-    label: target.model,
-    async chat(req) {
-      const { apiKey, oauthToken } = await buildAuth()
-      const res = await completeProviderTurn(
-        adapter,
-        {
-          model: target.model,
-          baseUrl: target.baseUrl,
-          apiKey,
-          oauthToken,
-          system: { staticPrefix: req.system, dynamicSuffix: '', full: req.system },
-          messages: req.messages.map((m) => ({
-            role: m.role,
-            content: [{ type: 'text', text: m.content }],
-          })),
-          maxOutputTokens: req.maxTokens,
-        },
-        req.signal,
-      )
-      if (res.text) req.onText(res.text)
-      return {
-        input: res.usage.inputTokens,
-        cached: res.usage.cacheReadTokens,
-        output: res.usage.outputTokens,
-        calls: 1,
-      }
-    },
-    async complete(system, user, signal, maxTokens = 1500) {
-      const { apiKey, oauthToken } = await buildAuth()
-      const res = await completeProviderTurn(
-        adapter,
-        {
-          model: target.model,
-          baseUrl: target.baseUrl,
-          apiKey,
-          oauthToken,
-          system: { staticPrefix: system, dynamicSuffix: '', full: system },
-          messages: [{ role: 'user', content: [{ type: 'text', text: user }] }],
-          maxOutputTokens: maxTokens,
-        },
-        signal,
-      )
-      return res.text
-    },
-  }
-}
-
 function judgeProvider(s: Settings, ctx: { claudePath?: string; you: string; name: string }): Provider {
   if (mockCasual() && !process.env.WC_CASUAL_KEY) return pickProvider(s.casual, ctx)
   if (s.harness?.engine === 'waifufy') {
-    return hasCasualKey() ? pickProvider(s.casual, ctx) : harnessJudgeProvider(s)
+    return hasCasualKey() ? pickProvider(s.casual, ctx) : harnessProvider(s)
   }
   return s.casual.learnWith === 'casual' ? pickProvider(s.casual, ctx) : claudeProvider(s.casual, ctx)
 }
@@ -235,7 +159,7 @@ async function replayWins(
   s: Settings, memory: Memory, oldTune: Tune, candidate: Omit<Tune, 'rev' | 'at'>, recent: JournalEntry[],
   judge: Provider, ctx: { claudePath?: string; you: string; name: string }, signal: AbortSignal,
 ): Promise<boolean> {
-  const chat = s.harness?.engine === 'waifufy' && !hasCasualKey() && !mockCasual() ? harnessJudgeProvider(s) : pickProvider(s.casual, ctx)
+  const chat = casualProvider(s, ctx)
   const system = casualSystem(s, { ...oldTune, ...candidate }, memory.notes(), false)
   const cases = recent.filter((e) => !e.own && e.you.trim().length > 0).slice(-REPLAYS)
   if (!cases.length) return false
