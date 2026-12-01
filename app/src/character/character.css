@@ -190,3 +190,8 @@
 #chara .studio-dot:active { cursor: grabbing; }
 #chara .studio-dot.on { background: var(--panel); border-color: var(--accent); border-width: 4px; opacity: 1; }
 #chara .studio-dot:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+/* v0.9.1: keep character centered in Chat across compact split-screen and ultrawide desktop widths */
+#stage:not([data-orient='portrait']):not([data-device='phone']) #chara[data-placement='chat'] .chara-box {
+  left: calc(50% - 432px) !important;
+}
